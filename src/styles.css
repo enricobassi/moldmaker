@@ -1,0 +1,19 @@
+:root { color-scheme: dark; font-family: system-ui, sans-serif; }
+* { box-sizing: border-box; }
+html, body, #root { margin: 0; height: 100%; background: #1d2026; color: #e6e8eb; }
+.app { display: flex; height: 100%; }
+.panel { width: 300px; flex: none; padding: 16px; background: #25292f; border-right: 1px solid #333842; overflow-y: auto; }
+.panel h1 { margin: 0 0 8px; font-size: 20px; }
+.panel label { display: block; margin: 16px 0; font-size: 14px; }
+.panel input[type='range'] { width: 100%; margin-top: 6px; }
+.muted { color: #9aa1ab; font-size: 13px; line-height: 1.4; }
+.small { font-size: 12px; }
+.status { font-size: 13px; padding: 8px; background: #1d2026; border-radius: 6px; }
+.parts { list-style: none; padding: 0; margin: 0; font-size: 13px; }
+.parts li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid #333842; }
+.parts button { background: #3f8fe0; color: white; border: 0; border-radius: 4px; padding: 4px 10px; cursor: pointer; }
+.view { flex: 1; min-width: 0; }
+@media (max-width: 700px) {
+  .app { flex-direction: column-reverse; }
+  .panel { width: 100%; height: 45%; border-right: 0; border-top: 1px solid #333842; }
+}
