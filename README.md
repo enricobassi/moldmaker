@@ -4,8 +4,9 @@ Free, open-source web app that turns a 3D model into printable mold parts:
 a **multi-part (2–3) silicone glove with a rigid 3D-printed shell**, plus a simple silicone box mold.
 Everything runs in your browser. Your files never leave your computer.
 
-> Status: **M0 – foundations.** The geometry engine (manifold-3d, WebAssembly) runs in a Web Worker
-> and the viewer shows its output. See [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) for the roadmap.
+> Status: **M1 – import, repair, orient.** Load STL/OBJ/3MF, automatic repair with a plain-language
+> health report, lay-flat by clicking a face, rotation, units and size, autosave in the browser.
+> See [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) for the roadmap.
 
 ## Develop
 
@@ -21,7 +22,9 @@ npm run models     # regenerate procedural test models in test/models/
 ## Layout
 
 ```
-src/geometry/   pure geometry code (no DOM): manifold loader, mesh conversion, STL, pipelines
+src/geometry/   pure geometry code: manifold loader, repair, placement, units, STL, io/ (file loaders)
+src/store/      app state (zustand) and IndexedDB autosave
+src/ui/         wizard panels
 src/worker/     Web Worker exposing the geometry API via Comlink, and its client
 src/viewer/     three.js / React Three Fiber viewer (Z up, millimetres)
 test/           Vitest tests + test/models/ test meshes

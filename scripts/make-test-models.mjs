@@ -54,3 +54,10 @@ const broken = tris.slice(3);
 [broken[0], broken[1]] = [broken[1], broken[0]];
 writeFileSync(out + 'broken-cube.stl', stl(pos, broken));
 console.log('broken-cube.stl', broken.length / 3, 'triangles (1 missing, 1 flipped)');
+
+// Copy the models used as in-app examples into public/examples/.
+import { mkdirSync, copyFileSync } from 'node:fs';
+const examples = fileURLToPath(new URL('../public/examples/', import.meta.url));
+mkdirSync(examples, { recursive: true });
+for (const f of ['mushroom-undercut.stl', 'sphere-r25.stl', 'ring-torus.stl', 'broken-cube.stl']) copyFileSync(out + f, examples + f);
+console.log('copied examples to public/examples/');
