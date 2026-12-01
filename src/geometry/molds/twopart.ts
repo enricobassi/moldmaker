@@ -4,6 +4,7 @@ import { fromMeshData, toMeshData } from '../manifold';
 import { ZColumnIndex } from '../raycast';
 import { findVentPoints, type Vec3, type Vent } from '../features/channels';
 import { checkAirTraps } from '../features/airtrap';
+import { heightCost } from '../parting';
 import { BOX, type BoxMoldParams } from './params';
 import { buildHousing, type HousingOutline } from './housing';
 import { toPrintBed, type MoldResult, type MoldReport, type PrintFile, type SceneItem } from './box';
@@ -29,22 +30,29 @@ import { toPrintBed, type MoldResult, type MoldReport, type PrintFile, type Scen
 
 const tmpl = (v: number) => v.toFixed(0);
 
-/** Height of the parting plane: the widest cross-section, snapped to a large horizontal face nearby. */
+/**
+ * Height of the parting plane: the fewest undercuts (see parting.ts), then the
+ * widest cross-section among those, snapped to a large horizontal face nearby.
+ */
 export function autoPartingHeight(master: Manifold, mesh: MeshData): number {
   const bb = master.boundingBox();
   const H = bb.max[2] - bb.min[2];
   const lo = bb.min[2] + 0.05 * H, hi = bb.min[2] + 0.95 * H;
-  let best = (lo + hi) / 2, bestArea = -1;
+  const hc = heightCost(mesh, [0, 0, 1]);
   const n = 64;
-  for (let i = 0; i <= n; i++) {
-    const z = lo + ((hi - lo) * i) / n;
+  const zs = Array.from({ length: n + 1 }, (_, i) => lo + ((hi - lo) * i) / n);
+  const costs = zs.map((z) => hc.cost(z));
+  const minCost = Math.min(...costs);
+  let best = (lo + hi) / 2, bestArea = -1;
+  zs.forEach((z, i) => {
+    if (costs[i] > minCost + 0.002 * hc.totalArea) return;
     const a = master.slice(z).area();
     const mid = Math.abs(z - (lo + hi) / 2);
     if (a > bestArea * 1.001 || (Math.abs(a - bestArea) <= bestArea * 0.001 && mid < Math.abs(best - (lo + hi) / 2))) {
       best = z;
       bestArea = a;
     }
-  }
+  });
   // Horizontal faces: splitting exactly there avoids thin slivers.
   const planes = new Map<number, number>();
   const { positions: p, indices: idx } = mesh;
@@ -60,7 +68,7 @@ export function autoPartingHeight(master: Manifold, mesh: MeshData): number {
   }
   let snap = best, snapDist = 1.5;
   for (const [z, area] of planes) {
-    if (z <= lo || z >= hi || area < 0.05 * bestArea) continue;
+    if (z <= lo || z >= hi || area < 0.05 * bestArea || hc.cost(z) > hc.cost(best) + 0.002 * hc.totalArea) continue;
     const d = Math.abs(z - best);
     if (d <= snapDist) { snap = z; snapDist = d; }
   }
@@ -113,7 +121,14 @@ export function buildTwoPartMold(wasm: ManifoldToplevel, placedMaster: MeshData,
   const vr = params.ventDia / 2;
   if (params.vents === 'auto') {
     let offPlane = false;
-    for (const [x, yp, zp] of points) {
+    for (const [x, yp0, zp] of points) {
+      // If the high point runs along an edge that reaches the parting line at
+      // the same height, vent it there: no bridge to print.
+      let yp = yp0;
+      if (Math.abs(yp - h) > vr) {
+        const atPlane = turnedIndex.hitsZ(x + 1.234e-5, h + 2.345e-5);
+        if (atPlane.length && Math.abs(atPlane[0] - zp) < 0.3) yp = h;
+      }
       const world: Vec3 = [x, -zp, yp];
       // Blocked if the model is higher up on the vent's line.
       let blocked = false;

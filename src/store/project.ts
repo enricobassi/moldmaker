@@ -3,7 +3,8 @@ import type { MeshData } from '../geometry/types';
 import type { HealthReport } from '../geometry/health';
 import { parseModel } from '../geometry/io/load';
 import { suggestUnits, type Units } from '../geometry/units';
-import { IDENTITY_QUAT, layFlat, rotateAbout, computePlacement, transformMesh, type Quat } from '../geometry/placement';
+import { IDENTITY_QUAT, layFlat, rotateAbout, alignParting, computePlacement, transformMesh, type Quat } from '../geometry/placement';
+import type { PartingCandidate } from '../geometry/parting';
 import { UNIT_SCALE } from '../geometry/units';
 import { DEFAULT_BOX_PARAMS, type BoxMoldParams } from '../geometry/molds/params';
 import type { MoldResult } from '../geometry/molds/box';
@@ -16,6 +17,22 @@ export type MoldStatus = 'idle' | 'building' | 'ready' | 'error';
 export type Status = 'idle' | 'loading' | 'repairing' | 'ready' | 'error';
 
 export const MAX_FILE_MB = 150;
+
+export interface PartingSearch {
+  status: 'idle' | 'searching' | 'ready' | 'error';
+  error: string | null;
+  /** Undercut depth the silicone can stretch over, mm. */
+  tolerance: number;
+  candidates: PartingCandidate[];
+  /** Orientation the candidates were computed for (their directions are relative to it). */
+  searchRotation: Quat | null;
+  /** Applied candidate and the orientation it produced (the map is shown while it is current). */
+  applied: number | null;
+  appliedRotation: Quat | null;
+  ms: number | null;
+}
+
+const IDLE_PARTING: PartingSearch = { status: 'idle', error: null, tolerance: 1, candidates: [], searchRotation: null, applied: null, appliedRotation: null, ms: null };
 
 export interface ProjectState {
   step: Step;
@@ -38,6 +55,7 @@ export interface ProjectState {
   moldStatus: MoldStatus;
   moldError: string | null;
   moldMs: number | null;
+  parting: PartingSearch;
 
   loadFile: (file: File) => Promise<void>;
   loadBuffer: (buffer: ArrayBuffer, fileName: string) => Promise<void>;
@@ -53,6 +71,9 @@ export interface ProjectState {
   setMoldParams: (patch: Partial<BoxMoldParams>) => void;
   resetMoldParams: () => void;
   buildMold: () => Promise<void>;
+  findParting: () => Promise<void>;
+  applyParting: (index: number) => void;
+  setPartingTolerance: (mm: number) => void;
 }
 
 const initial = {
@@ -73,6 +94,7 @@ const initial = {
   moldStatus: 'idle' as MoldStatus,
   moldError: null as string | null,
   moldMs: null as number | null,
+  parting: IDLE_PARTING,
 };
 
 let moldRequest = 0;
@@ -109,6 +131,7 @@ export const useProject = create<ProjectState>((set, get) => ({
         layFlatMode: false,
         mold: null,
         moldStatus: 'idle',
+        parting: IDLE_PARTING,
         // Stay on the import step so the user sees the health report first.
         step: 'import',
       });
@@ -137,8 +160,35 @@ export const useProject = create<ProjectState>((set, get) => ({
       set({ moldStatus: 'error', moldError: (e as Error).message });
     }
   },
-  setUnits: (units) => set({ units, unitSuggestion: null }),
-  setScale: (scale) => set({ scale: Math.min(100, Math.max(0.01, scale)) }),
+  async findParting() {
+    const s = get();
+    if (!s.mesh) return;
+    const rotation = s.rotation;
+    set({ parting: { ...s.parting, status: 'searching', error: null } });
+    try {
+      const placement = computePlacement(s.mesh, rotation, UNIT_SCALE[s.units] * s.scale);
+      const placed = transformMesh(s.mesh, placement.matrix);
+      const { candidates, ms } = await geometry().partingPlanes(placed, s.parting.tolerance);
+      set({ parting: { ...get().parting, status: 'ready', candidates, searchRotation: rotation, applied: null, appliedRotation: null, ms } });
+      if (candidates.length) get().applyParting(0);
+    } catch (e) {
+      set({ parting: { ...get().parting, status: 'error', error: (e as Error).message } });
+    }
+  },
+  applyParting(index) {
+    const { parting, moldParams } = get();
+    const c = parting.candidates[index];
+    if (!c || !parting.searchRotation) return;
+    const rotation = alignParting(parting.searchRotation, c.dir, c.castUp);
+    set({
+      rotation,
+      moldParams: { ...moldParams, style: 'two-part', partingHeight: Math.round(c.partingHeight * 100) / 100 },
+      parting: { ...parting, applied: index, appliedRotation: rotation },
+    });
+  },
+  setPartingTolerance: (mm) => set({ parting: { ...get().parting, tolerance: Math.min(5, Math.max(0, mm)) } }),
+  setUnits: (units) => set({ units, unitSuggestion: null, parting: IDLE_PARTING }),
+  setScale: (scale) => set({ scale: Math.min(100, Math.max(0.01, scale)), parting: { ...get().parting, candidates: [], status: 'idle', applied: null, appliedRotation: null } }),
   rotate: (axis, degrees) => set({ rotation: rotateAbout(get().rotation, axis, degrees) }),
   layFlatOn: (n) => set({ rotation: layFlat(get().rotation, n), layFlatMode: false }),
   setLayFlatMode: (on) => set({ layFlatMode: on }),

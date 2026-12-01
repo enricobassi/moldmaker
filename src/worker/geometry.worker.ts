@@ -6,6 +6,7 @@ import { buildMessages, type HealthReport } from '../geometry/health';
 import type { MeshData } from '../geometry/types';
 import { buildBoxMold, type MoldResult } from '../geometry/molds/box';
 import type { BoxMoldParams } from '../geometry/molds/params';
+import { findPartingPlanes, type PartingCandidate } from '../geometry/parting';
 
 function bboxSize(p: Float32Array): [number, number, number] {
   const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
@@ -67,6 +68,30 @@ const moldApi = {
       buffers.add(m.indices.buffer as ArrayBuffer);
     }
     return Comlink.transfer({ result, ms: performance.now() - t0 }, [...buffers]);
+  },
+
+  /** Parting planes with the fewest undercuts, for a master in placed coordinates. */
+  async partingPlanes(master: MeshData, tolerance: number): Promise<{ candidates: PartingCandidate[]; ms: number }> {
+    const t0 = performance.now();
+    const wasm = await loadManifold(wasmUrl);
+    // Search on a simplified copy of big meshes; the final numbers use the full mesh.
+    let searchMesh: MeshData | undefined;
+    if (master.indices.length / 3 > 20000) {
+      const solid = fromMeshData(wasm, master);
+      const size = bboxSize(master.positions);
+      let tol = 0.001 * Math.hypot(...size);
+      for (let i = 0; i < 6; i++) {
+        const simple = solid.simplify(tol);
+        const m = toMeshData(simple);
+        simple.delete();
+        searchMesh = m;
+        if (m.indices.length / 3 <= 20000) break;
+        tol *= 2;
+      }
+      solid.delete();
+    }
+    const candidates = findPartingPlanes(master, { tolerance, searchMesh });
+    return Comlink.transfer({ candidates, ms: performance.now() - t0 }, candidates.map((c) => c.undercutTriangles.buffer as ArrayBuffer));
   },
 };
 Object.assign(api, moldApi);

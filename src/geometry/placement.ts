@@ -52,6 +52,19 @@ export function rotateAbout(current: Quat, axis: 'x' | 'y' | 'z', degrees: numbe
   return [result.x, result.y, result.z, result.w];
 }
 
+/**
+ * Rotation that turns a parting plane horizontal: the pull direction `dir`
+ * (placed coordinates) points up, then a turn about Z makes `castUp` (the side
+ * where the pour channel starts) point along +Y.
+ */
+export function alignParting(current: Quat, dir: [number, number, number], castUp: [number, number, number]): Quat {
+  const q1 = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(...dir).normalize(), new THREE.Vector3(0, 0, 1));
+  const e = new THREE.Vector3(...castUp).applyQuaternion(q1);
+  const qz = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2 - Math.atan2(e.y, e.x));
+  const result = qz.multiply(q1).multiply(new THREE.Quaternion(...current)).normalize();
+  return [result.x, result.y, result.z, result.w];
+}
+
 /** Bake a transform into a copy of the mesh (used when handing the master to mold generation). */
 export function transformMesh(mesh: MeshData, matrix: THREE.Matrix4): MeshData {
   const out = new Float32Array(mesh.positions.length);

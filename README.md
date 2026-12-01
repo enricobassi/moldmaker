@@ -9,6 +9,8 @@ Everything runs in your browser. Your files never leave your computer.
 > mold**: the model is split at the parting line and each half is printed flat on a thin insert with
 > half of the pour channel and vents. Glued back to back, the inserts stand upright in the box and both
 > silicone halves are poured at once; a step on three sides lines them up.
+> In step 2, "Find the best split" searches pull directions and parting heights for the fewest
+> undercuts, turns the model so the parting plane is horizontal and shows any remaining undercuts in red.
 > A one-piece (cut open) mold is also available. Includes an air-trap check, pins, tongue and groove,
 > clips, silicone and plastic estimates, and a ZIP with STL files and step-by-step instructions.
 > See [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) for the roadmap.

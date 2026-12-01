@@ -13,6 +13,26 @@ interface MasterProps {
   placement: Placement;
   layFlatMode: boolean;
   onLayFlat: (worldNormal: THREE.Vector3) => void;
+  undercut?: Uint32Array | null;
+}
+
+/** Triangles of a mesh as a separate (non-indexed) geometry, for overlays. */
+function useTriangles(mesh: MeshData, triangles: ArrayLike<number> | null | undefined) {
+  const geometry = useMemo(() => {
+    if (!triangles || !triangles.length) return null;
+    const g = new THREE.BufferGeometry();
+    const p = new Float32Array(triangles.length * 9);
+    for (let i = 0; i < triangles.length; i++) {
+      for (let k = 0; k < 3; k++) {
+        const v = mesh.indices[triangles[i] * 3 + k];
+        p.set(mesh.positions.subarray(v * 3, v * 3 + 3), i * 9 + k * 3);
+      }
+    }
+    g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+    return g;
+  }, [mesh, triangles]);
+  useEffect(() => () => geometry?.dispose(), [geometry]);
+  return geometry;
 }
 
 function useGeometry(mesh: MeshData) {
@@ -28,8 +48,9 @@ function useGeometry(mesh: MeshData) {
   return geometry;
 }
 
-function Master({ mesh, placement, layFlatMode, onLayFlat }: MasterProps) {
+function Master({ mesh, placement, layFlatMode, onLayFlat, undercut }: MasterProps) {
   const geometry = useGeometry(mesh);
+  const undercutGeometry = useTriangles(mesh, layFlatMode ? null : undercut);
   const [face, setFace] = useState<FlatFace | null>(null);
   const hoverRegion = useRef(-1);
 
@@ -89,6 +110,11 @@ function Master({ mesh, placement, layFlatMode, onLayFlat }: MasterProps) {
       <mesh geometry={geometry} onPointerMove={onMove} onPointerOut={onOut} onClick={onClick}>
         <meshStandardMaterial color="#d9c7a7" roughness={0.6} metalness={0.02} flatShading={mesh.indices.length < 60000} />
       </mesh>
+      {undercutGeometry && (
+        <mesh geometry={undercutGeometry}>
+          <meshBasicMaterial color="#e0413a" side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-2} polygonOffsetUnits={-2} />
+        </mesh>
+      )}
       {highlight && face && (
         <mesh geometry={highlight}>
           <meshBasicMaterial
@@ -195,10 +221,23 @@ export interface ViewerProps {
   mold?: MoldResult | null;
   moldView?: MoldView;
   fitSize?: [number, number, number] | null;
+  /** Parting preview on the bare master: undercut triangles and the plane height. */
+  undercut?: Uint32Array | null;
+  partingZ?: number | null;
+}
+
+function PartingPlane({ z, size }: { z: number; size: [number, number, number] }) {
+  const w = Math.max(size[0], size[1]) * 1.3 + 10;
+  return (
+    <mesh position={[0, 0, z]} renderOrder={2}>
+      <planeGeometry args={[w, w]} />
+      <meshBasicMaterial color="#3fb8f5" transparent opacity={0.22} side={THREE.DoubleSide} depthWrite={false} />
+    </mesh>
+  );
 }
 
 /** 3D view in millimetres, Z up (the mold coordinate system). The build plate is z = 0. */
-export function Viewer({ mesh, placement, fitKey, layFlatMode, onLayFlat, mold, moldView, fitSize }: ViewerProps) {
+export function Viewer({ mesh, placement, fitKey, layFlatMode, onLayFlat, mold, moldView, fitSize, undercut, partingZ }: ViewerProps) {
   return (
     <Canvas
       camera={{ position: [120, -160, 110], up: [0, 0, 1], fov: 40, near: 0.5, far: 20000 }}
@@ -210,8 +249,9 @@ export function Viewer({ mesh, placement, fitKey, layFlatMode, onLayFlat, mold, 
       <directionalLight position={[-120, 100, 40]} intensity={0.5} />
       {mold && moldView && <MoldScene mold={mold} view={moldView} />}
       {!mold && mesh && placement && (
-        <Master mesh={mesh} placement={placement} layFlatMode={layFlatMode} onLayFlat={onLayFlat} />
+        <Master mesh={mesh} placement={placement} layFlatMode={layFlatMode} onLayFlat={onLayFlat} undercut={undercut} />
       )}
+      {!mold && placement && partingZ != null && <PartingPlane z={partingZ} size={placement.size} />}
       <Grid
         rotation={[Math.PI / 2, 0, 0]}
         position={[0, 0, -0.01]}

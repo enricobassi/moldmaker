@@ -78,3 +78,8 @@ ul.files li { display: flex; justify-content: space-between; align-items: center
 .readme summary { cursor: pointer; color: #c9ced6; }
 .readme pre { white-space: pre-wrap; font-size: 11px; background: #1d2026; padding: 8px; border-radius: 6px; max-height: 320px; overflow: auto; }
 .hint { left: 12px; right: 12px; transform: none; width: fit-content; max-width: calc(100% - 24px); margin: 0 auto; white-space: normal; text-align: center; }
+
+.options { display: grid; gap: 6px; margin: 8px 0; }
+.option { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; text-align: left; padding: 8px 10px; }
+.option > .muted { grid-column: 1 / -1; }
+.option.selected { border-color: #4f8fd6; background: rgba(79, 143, 214, 0.15); }

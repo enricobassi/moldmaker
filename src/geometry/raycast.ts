@@ -86,6 +86,36 @@ export class ZColumnIndex {
     return res;
   }
 
+  /**
+   * Lowest and highest crossing of the vertical line through (x, y), without
+   * allocating: returns false when the line misses the mesh.
+   */
+  hitRange(x: number, y: number, out: Float64Array): boolean {
+    if (x < this.minX || x > this.maxX || y < this.minY || y > this.maxY) return false;
+    const list = this.cells[this.iy(y) * this.nx + this.ix(x)];
+    const p = this.p, idx = this.idx;
+    let lo = Infinity, hi = -Infinity;
+    for (let n = 0; n < list.length; n++) {
+      const t = list[n];
+      const a = idx[t * 3] * 3, b = idx[t * 3 + 1] * 3, c = idx[t * 3 + 2] * 3;
+      const ax = p[a], ay = p[a + 1], bx = p[b], by = p[b + 1], cx = p[c], cy = p[c + 1];
+      const d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+      if (d === 0) continue;
+      const l1 = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / d;
+      if (l1 < 0 || l1 > 1) continue;
+      const l2 = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / d;
+      const l3 = 1 - l1 - l2;
+      if (l2 < 0 || l3 < 0) continue;
+      const z = l1 * p[a + 2] + l2 * p[b + 2] + l3 * p[c + 2];
+      if (z < lo) lo = z;
+      if (z > hi) hi = z;
+    }
+    if (lo > hi) return false;
+    out[0] = lo;
+    out[1] = hi;
+    return true;
+  }
+
   /** Point-in-solid test by ray parity (slightly jittered to avoid edges). */
   inside(x: number, y: number, z: number): boolean {
     const hits = this.hitsZ(x + 1.234e-5, y + 2.345e-5);

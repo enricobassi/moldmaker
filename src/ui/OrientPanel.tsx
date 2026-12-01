@@ -39,6 +39,8 @@ export function OrientPanel({ placement }: { placement: Placement | null }) {
       </div>
       <button className="link" onClick={p.resetOrientation}>Reset orientation</button>
 
+      <PartingSection />
+
       <h3>Size</h3>
       {p.unitSuggestion && (
         <div className="msg msg-warn" data-testid="unit-suggestion">
@@ -97,5 +99,53 @@ export function OrientPanel({ placement }: { placement: Placement | null }) {
         <button className="primary" onClick={() => p.setStep('mold')}>Next: choose mold →</button>
       </div>
     </section>
+  );
+}
+
+/** Automatic parting plane: fewest undercuts, turned horizontal for the two-part mold. */
+function PartingSection() {
+  const p = useProject();
+  const ps = p.parting;
+  const current = ps.applied !== null && ps.appliedRotation === p.rotation;
+  const applied = current ? ps.candidates[ps.applied!] : null;
+  return (
+    <>
+      <h3>Best split for a two-part mold</h3>
+      <p className="muted small">
+        Finds the parting plane that leaves the fewest undercuts (places where the silicone would lock onto the
+        model) and turns the model so that plane is horizontal.
+      </p>
+      <label className="row" title="Undercuts shallower than this are ignored: the silicone stretches over them">
+        Silicone can stretch over
+        <span>
+          <input type="number" min={0} max={5} step={0.5} value={ps.tolerance} onChange={(e) => p.setPartingTolerance(+e.target.value)} /> mm
+        </span>
+      </label>
+      <button className={ps.candidates.length ? '' : 'primary'} disabled={ps.status === 'searching'} onClick={() => void p.findParting()}>
+        {ps.status === 'searching' ? 'Searching…' : ps.candidates.length ? 'Search again' : 'Find the best split'}
+      </button>
+      {ps.status === 'error' && <div className="msg msg-error"><span className="icon">✕</span><span>{ps.error}</span></div>}
+      {ps.candidates.length > 0 && (
+        <div className="options">
+          {ps.candidates.map((c, i) => (
+            <button key={i} className={'option' + (current && ps.applied === i ? ' selected' : '')} onClick={() => p.applyParting(i)}>
+              <strong>Option {i + 1}</strong>
+              <span>{c.undercutPct < 0.05 ? 'No undercuts' : c.undercutPct.toFixed(1) + ' % undercut'}</span>
+              <span className="muted small">{c.depth.toFixed(0)} mm deep · split {c.partingHeight.toFixed(1)} mm up</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {applied && applied.undercutPct >= 0.05 && (
+        <div className="msg msg-warn">
+          <span className="icon">!</span>
+          <span>
+            Undercuts remain (red). Silicone may tear there or lock the cast. Try another option, a higher stretch value
+            for soft silicone, or wait for the glove + shell mold.
+          </span>
+        </div>
+      )}
+      {ps.ms !== null && ps.candidates.length > 0 && <p className="muted small">Searched in {(ps.ms / 1000).toFixed(1)} s.</p>}
+    </>
   );
 }

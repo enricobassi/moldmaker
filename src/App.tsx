@@ -67,6 +67,10 @@ export function App() {
   }, [mold]);
   const fitKey = mold ? `mold-${mold.report.style}-${mold.report.shape}-${p.fileName}` : `${p.fileName}-${p.units}-${p.rotation.join(',')}`;
 
+  // Parting preview while the applied split is still the current orientation.
+  const partingCurrent = p.step === 'orient' && p.parting.applied !== null && p.parting.appliedRotation === p.rotation;
+  const applied = partingCurrent ? p.parting.candidates[p.parting.applied!] : null;
+
   const stepIndex = STEPS.findIndex((s) => s.id === p.step);
 
   return (
@@ -99,9 +103,13 @@ export function App() {
           fitSize={fitSize}
           layFlatMode={p.layFlatMode}
           onLayFlat={p.layFlatOn}
+          undercut={applied?.undercutTriangles ?? null}
+          partingZ={applied && p.moldParams.partingHeight != null ? p.moldParams.partingHeight : null}
         />
         {!p.mesh && <div className="empty">Load a model to start</div>}
         {onMoldStep && p.moldStatus === 'building' && <div className="hint">Building the mold…</div>}
+        {p.step === 'orient' && p.parting.status === 'searching' && <div className="hint">Looking for the best parting plane…</div>}
+        {applied && !p.layFlatMode && <div className="hint">Blue = parting plane{applied.undercutTriangles.length ? ' · red = undercuts' : ' · no undercuts'}</div>}
         {p.layFlatMode && <div className="hint">Click the face that goes on the plate · orange = rests flat, red = model would stick out below · Esc to cancel</div>}
       </main>
       {dragging && <div className="drop-overlay">Drop your STL, OBJ or 3MF file</div>}
