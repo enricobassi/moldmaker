@@ -132,7 +132,12 @@ interface DirData {
 /** none: blocked or not; quick: stretch test at the tolerance; full: also at 2× tolerance (half cost). */
 type Probe = 'none' | 'quick' | 'full';
 
-function evaluate(pre: Prepared, d: Vec3, tris: Uint32Array, tolerance: number, probe: Probe): DirData {
+/**
+ * With `sideAt` (a plane height along d), each triangle is only tested in the
+ * pull direction of its own half (the other weight is 0): half the work, for
+ * a split whose height is already known.
+ */
+function evaluate(pre: Prepared, d: Vec3, tris: Uint32Array, tolerance: number, probe: Probe, sideAt?: number): DirData {
   const [u, v] = basis(d);
   const p = pre.mesh.positions;
   const rot = new Float32Array(p.length);
@@ -181,8 +186,11 @@ function evaluate(pre: Prepared, d: Vec3, tris: Uint32Array, tolerance: number, 
     z[i] = cx * d[0] + cy * d[1] + cz * d[2];
     nd[i] = nx * d[0] + ny * d[1] + nz * d[2];
     area[i] = pre.area[t];
-    wUp[i] = weight(qx, qy, qz, true);
-    wDown[i] = weight(qx, qy, qz, false);
+    if (sideAt === undefined) {
+      wUp[i] = weight(qx, qy, qz, true);
+      wDown[i] = weight(qx, qy, qz, false);
+    } else if (z[i] > sideAt) wUp[i] = weight(qx, qy, qz, true);
+    else wDown[i] = weight(qx, qy, qz, false);
   }
   return { z, wUp, wDown, nd, area, tris, zMin, zMax };
 }
@@ -333,7 +341,8 @@ export function undercutTriangles(mesh: MeshData, d: Vec3, h: number, tolerance 
 export function analyzeSplit(mesh: MeshData, d: Vec3, h: number, tolerance = 1): { triangles: Uint32Array; pct: number } {
   const pre = prepare(mesh);
   const all = sample(mesh.indices.length / 3, Infinity);
-  const dd = evaluate(pre, norm(d), all, tolerance, 'full');
+  const big = all.length > BIG_MESH;
+  const dd = evaluate(pre, norm(d), all, tolerance, big ? 'quick' : 'full', h);
   const out: number[] = [];
   let cost = 0;
   for (let i = 0; i < all.length; i++) {
@@ -354,16 +363,24 @@ export function costAlong(mesh: MeshData, d: Vec3, tolerance = 1) {
 /** Cost of the plane d·p = h, and of every candidate height (for the automatic parting height). */
 export function heightCost(mesh: MeshData, d: Vec3, tolerance = 1): { cost: (h: number) => number; totalArea: number } {
   const pre = prepare(mesh);
-  const dd = evaluate(pre, norm(d), sample(mesh.indices.length / 3, Infinity), tolerance, 'full');
+  // A sample of the triangles is plenty to rank plane heights on big meshes.
+  const tris = sample(mesh.indices.length / 3, 60000);
+  const dd = evaluate(pre, norm(d), tris, tolerance, tris.length < mesh.indices.length / 3 ? 'quick' : 'full');
+  let sampled = 0;
+  for (let i = 0; i < dd.area.length; i++) sampled += dd.area[i];
+  const scale = pre.totalArea / (sampled || 1);
   return {
     totalArea: pre.totalArea,
     cost: (h: number) => {
       let c = 0;
       for (let i = 0; i < dd.z.length; i++) c += (dd.z[i] > h ? dd.wUp[i] : dd.wDown[i]) * dd.area[i];
-      return c;
+      return c * scale;
     },
   };
 }
+
+/** Above this many triangles, undercut checks use lighter settings. */
+const BIG_MESH = 200000;
 
 /**
  * Search pull directions and plane heights for the fewest undercuts.
@@ -441,11 +458,16 @@ export function findPartingPlanes(mesh: MeshData, opts: PartingOptions & { searc
     if (picked.every((s) => angleBetween(s.d, r.d) > (10 * Math.PI) / 180)) picked.push(r);
     if (picked.length >= top) break;
   }
+  // Height and cost from the search mesh (the full mesh when it is small);
+  // the undercut map always on the full mesh, testing each triangle's own side.
   const full = prepare(mesh);
   const allTris = sample(mesh.indices.length / 3, Infinity);
+  const searchAll = sample(search.mesh.indices.length / 3, Infinity);
+  const bigMesh = allTris.length > BIG_MESH;
   return picked.map((r) => {
-    const dd = evaluate(full, r.d, allTris, tolerance, 'full');
-    const { cost, height } = sweep(dd);
+    const ds = evaluate(search, r.d, searchAll, tolerance, 'full');
+    const { cost, height } = sweep(ds);
+    const dd = evaluate(full, r.d, allTris, tolerance, bigMesh ? 'quick' : 'full', height);
     const flagged: number[] = [];
     for (let i = 0; i < allTris.length; i++) if ((dd.z[i] > height ? dd.wUp[i] : dd.wDown[i]) > 0) flagged.push(allTris[i]);
     return {
@@ -453,8 +475,8 @@ export function findPartingPlanes(mesh: MeshData, opts: PartingOptions & { searc
       height,
       partingHeight: height - dd.zMin,
       castUp: castUpDirection(mesh, r.d, height),
-      undercutArea: cost,
-      undercutPct: (100 * cost) / (full.totalArea || 1),
+      undercutArea: (cost * full.totalArea) / (search.totalArea || 1),
+      undercutPct: (100 * cost) / (search.totalArea || 1),
       depth: dd.zMax - dd.zMin,
       score: r.score,
       undercutTriangles: Uint32Array.from(flagged),

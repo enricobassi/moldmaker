@@ -206,7 +206,13 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
   const rodsOnly = rods.subtract(master);
   const masterA = toMold(master.trimByPlane([0, 0, 1], h), -T / 2), masterB = toMold(master.trimByPlane([0, 0, -1], -h), T / 2);
   const rodsA = toMold(rodsOnly.trimByPlane([0, 0, 1], h), -T / 2), rodsB = toMold(rodsOnly.trimByPlane([0, 0, -1], -h), T / 2);
-  const piece = { A: pieceA, B: pieceB };
+  // The generated glove is only for the view and the silicone volume (the real
+  // glove forms on the printed model), so big models use a simplified copy for it.
+  const bigModel = placedMaster.indices.length / 3 > 150000;
+  const [liteAbove, liteBelow] = bigModel ? master.simplify(0.05).add(rods).splitByPlane([0, 0, 1], h) : [above, below];
+  const litePiece = { A: bigModel ? toMold(liteAbove, -T / 2) : pieceA, B: bigModel ? toMold(liteBelow, T / 2) : pieceB };
+  // Only the channel rods reach into the shells (the model sits inside the glove).
+  const sideRods = { A: rodsA, B: rodsB };
 
   // 5. Shells (local frame of each side). Everything added to a shell is a
   //    column that reaches the flat back (u = back), so a shell prints back
@@ -361,7 +367,8 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
       .trimByPlane([0, 0, 1], 0)
       .trimByPlane([0, 0, -1], -back)
       .subtract(cavitySub);
-    if (pinSolids.length) shell = shell.add(Manifold.union(pinSolids).intersect(cavitySub));
+    const pins = pinSolids.length ? Manifold.union(pinSolids).intersect(cavitySub) : null;
+    if (pins) shell = shell.add(pins);
 
     // Shell vents: flood air out from the openings (it rises or moves
     // sideways); every region it cannot leave gets a vent at its top.
@@ -441,7 +448,7 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
     }
     if (blockedAir > 5) warnings.push(`Side ${sd.name}: silicone may trap about ${blockedAir.toFixed(0)} mm³ of air under the model while pouring. Pour slowly and tilt the mold.`);
     if (holes.length) shell = shell.subtract(Manifold.union(holes));
-    return { sd, cavity, shell, back, ventCount, grips: pinSolids.length };
+    return { sd, cavity, shell, pins, back, ventCount, grips: pinSolids.length };
   });
 
   // 6. Mold-frame parts.
@@ -500,15 +507,16 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
   const insertB = minus(slab(rect, 0, T / 2).add(raisedB), boltHoles);
   const partA = insertA.add(pieceA), partB = insertB.add(pieceB);
 
-  const sideParts = built.map(({ sd, cavity, shell }) => {
+  const sideParts = built.map(({ sd, cavity, shell, pins }) => {
     const cav = localToMold(cavity, sd.name);
-    let glove = cav.subtract(piece[sd.name]);
+    let glove = cav.subtract(litePiece[sd.name]);
     if (sd.name === 'A') glove = glove.add(lipA);
     else glove = glove.subtract(insertB);
-    let sh = localToMold(shell, sd.name).subtract(piece[sd.name]);
+    if (pins) glove = glove.subtract(localToMold(pins, sd.name));
+    let sh = localToMold(shell, sd.name).subtract(sideRods[sd.name]);
     if (sd.name === 'B') sh = sh.subtract(raisedB);
     sh = minus(sh, boltHoles);
-    return { glove: glove.subtract(sh), shell: sh };
+    return { glove, shell: sh };
   });
   const [{ glove: gloveA, shell: shellA }, { glove: gloveB, shell: shellB }] = sideParts;
 
@@ -518,11 +526,11 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
   const collisions: MoldReport['collisions'] = [];
   const nearInsert = (m: Manifold) => m.trimByPlane([0, 1, 0], -T / 2 - s - 1).trimByPlane([0, -1, 0], -(T / 2 + s + 1));
   const pairs: [string, Manifold, string, Manifold][] = [
-    ['insert A', nearInsert(partA), 'insert B', nearInsert(partB)],
-    ['shell A', nearInsert(shellA), 'insert A', nearInsert(partA)],
-    ['shell B', nearInsert(shellB), 'insert B', nearInsert(partB)],
-    ['shell A', nearInsert(shellA), 'insert B', nearInsert(partB)],
-    ['shell B', nearInsert(shellB), 'insert A', nearInsert(partA)],
+    ['insert A', nearInsert(insertA), 'insert B', nearInsert(insertB)],
+    ['shell A', nearInsert(shellA), 'insert A', nearInsert(insertA)],
+    ['shell B', nearInsert(shellB), 'insert B', nearInsert(insertB)],
+    ['shell A', nearInsert(shellA), 'insert B', nearInsert(insertB)],
+    ['shell B', nearInsert(shellB), 'insert A', nearInsert(insertA)],
   ];
   for (const [na, a, nb, bm] of pairs) {
     const v = a.intersect(bm).volume();

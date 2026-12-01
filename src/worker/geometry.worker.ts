@@ -19,6 +19,9 @@ function bboxSize(p: Float32Array): [number, number, number] {
   return [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
 }
 
+/** Above this many triangles the master is simplified for mold generation. */
+const MOLD_MAX_TRIANGLES = 250000;
+
 const api = {
   async ping(): Promise<string> {
     await loadManifold(wasmUrl);
@@ -60,7 +63,31 @@ const moldApi = {
   /** Build the box mold for a master already placed in mold coordinates. */
   async boxMold(master: MeshData, params: BoxMoldParams): Promise<{ result: MoldResult; ms: number }> {
     const t0 = performance.now();
+    // Very detailed models are simplified for the mold: below the resolution
+    // of a print, and they would exhaust the engine's memory in the browser.
+    let note: string | null = null;
+    const inputTris = master.indices.length / 3;
+    if (inputTris > MOLD_MAX_TRIANGLES) {
+      const wasm = await loadManifold(wasmUrl);
+      const solid = fromMeshData(wasm, master);
+      for (const tol of [0.02, 0.05, 0.1, 0.15]) {
+        const simple = solid.simplify(tol);
+        const n = simple.numTri();
+        if (n <= MOLD_MAX_TRIANGLES || tol === 0.15) {
+          master = toMeshData(simple);
+          note = `The model was simplified from ${inputTris.toLocaleString('en')} to ${n.toLocaleString('en')} triangles for the mold (shape kept within ${tol} mm, finer than a print shows).`;
+          simple.delete();
+          break;
+        }
+        simple.delete();
+      }
+      solid.delete();
+    }
     let result: MoldResult;
+    const tooBig = (e: unknown) =>
+      /memory|null function|out of bounds|is not a function/i.test(String((e as Error)?.message ?? e))
+        ? new Error(`The geometry engine ran out of memory on this model (${(master.indices.length / 3).toLocaleString('en')} triangles). Reload the page, or simplify the model (for example to about 200,000 triangles in your slicer or Blender) and load it again.`)
+        : e;
     try {
       result = buildBoxMold(await loadManifold(wasmUrl), master, params);
     } catch (e) {
@@ -72,9 +99,10 @@ const moldApi = {
         result = buildBoxMold(await loadManifold(wasmUrl), master, params);
       } catch (e2) {
         resetManifold();
-        throw e2;
+        throw tooBig(e2);
       }
     }
+    if (note) result.report.warnings.unshift(note);
     const buffers = new Set<ArrayBuffer>();
     for (const m of [...result.scene.map((s) => s.mesh), ...result.files.map((f) => f.mesh)]) {
       buffers.add(m.positions.buffer as ArrayBuffer);

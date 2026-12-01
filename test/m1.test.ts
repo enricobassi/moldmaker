@@ -69,6 +69,32 @@ endsolid t`;
 });
 
 describe('repair', () => {
+  it('separates two solids that touch along an edge (more than two triangles per edge)', () => {
+    // Two cubes meeting only along the edge x = 10, y = 10.
+    const a = toMeshData(wasm.Manifold.cube([10, 10, 10]));
+    const b = toMeshData(wasm.Manifold.cube([10, 10, 10]).translate([10, 10, 0]));
+    const soup = { positions: new Float32Array([...soupOf(a).positions, ...soupOf(b).positions]), indices: new Uint32Array(0) };
+    soup.indices = Uint32Array.from({ length: soup.positions.length / 3 }, (_, i) => i);
+    const { mesh, stats } = repairMesh(soup);
+    expect(stats.pinchesFixed).toBeGreaterThan(0);
+    expect(stats.nonManifoldEdges).toBe(0);
+    const solid = fromMeshData(wasm, mesh);
+    expect(solid.status()).toBe('NoError');
+    expect(solid.volume()).toBeCloseTo(2000, 3);
+  });
+
+  it('drops loose fragments with no volume', () => {
+    const cube = soupOf(toMeshData(wasm.Manifold.cube([10, 10, 10])));
+    // A flat closed "tetrahedron" (all four points in one plane) floating beside the cube.
+    const p = [30, 0, 0, 34, 0, 0, 30, 4, 0, 33, 3, 0];
+    const flat = [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3].flatMap((v) => p.slice(v * 3, v * 3 + 3));
+    const positions = new Float32Array([...cube.positions, ...flat]);
+    const { mesh, stats } = repairMesh({ positions, indices: Uint32Array.from({ length: positions.length / 3 }, (_, i) => i) });
+    expect(stats.fragmentsRemoved).toBe(1);
+    expect(stats.components).toBe(1);
+    expect(fromMeshData(wasm, mesh).volume()).toBeCloseTo(1000, 3);
+  });
+
   it('welds a triangle soup back into a shared-vertex mesh', () => {
     const cube = toMeshData(wasm.Manifold.cube([10, 10, 10]));
     const w = weld(soupOf(cube));
