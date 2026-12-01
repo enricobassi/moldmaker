@@ -50,21 +50,31 @@ export function MoldPanel({ view, setView }: { view: ViewOptions; setView: (v: V
   const m = p.moldParams;
   const set = (patch: Partial<BoxMoldParams>) => p.setMoldParams(patch);
   const r = p.mold?.report;
+  const glove = m.type === 'glove';
+  const split = glove || m.style === 'two-part';
 
   return (
     <section>
       <h2>Choose mold</h2>
       <div className="cards">
-        <button className="card selected">
+        <button className={'card' + (glove ? '' : ' selected')} onClick={() => set({ type: 'box' })}>
           <strong>Box mold</strong>
           <span className="muted small">Silicone poured in a printed box. Best for small, simple parts.</span>
         </button>
-        <button className="card" disabled title="Coming in v0.2">
+        <button className={'card' + (glove ? ' selected' : '')} onClick={() => set({ type: 'glove' })}>
           <strong>Glove + shell</strong>
-          <span className="muted small">2 or 3 silicone pieces in a printed shell. Coming in v0.2.</span>
+          <span className="muted small">Thin silicone glove in a two-part printed shell. Less silicone, for bigger parts.</span>
         </button>
       </div>
 
+      {glove ? (
+        <p className="muted small">
+          The model is split at the parting line and printed on two inserts, as in the two-part box mold. The silicone
+          forms a glove of even thickness around it, held by a rigid shell in two halves that clamp the inserts
+          between their flanges. Both glove halves are poured at once.
+        </p>
+      ) : (
+        <>
       <h3>Mold style</h3>
       <SelectRow
         label="Style"
@@ -77,7 +87,9 @@ export function MoldPanel({ view, setView }: { view: ViewOptions; setView: (v: V
           ? 'The model is split at the parting line. Each half is printed flat on a thin insert with half of the pour channel. Glued back to back, the inserts stand upright in the box and you pour both silicone halves at once. A step on three sides lines the halves up.'
           : 'One silicone block around the whole model, cut open with a scalpel after curing.'}
       </p>
-      {m.style === 'two-part' && (
+        </>
+      )}
+      {split && (
         <label className="row" title="Height of the split above the bottom of the model">
           Parting line
           <span>
@@ -98,13 +110,23 @@ export function MoldPanel({ view, setView }: { view: ViewOptions; setView: (v: V
         </label>
       )}
 
-      <h3>Housing</h3>
-      <SelectRow label="Shape" value={m.shape} options={[['box', 'Box'], ['cylinder', 'Cylinder']]} onChange={(shape) => set({ shape })} />
-      <NumberRow label="Silicone at the sides" value={m.siliconeSide} min={3} max={30} onChange={(siliconeSide) => set({ siliconeSide })} />
-      <NumberRow label="Silicone on top" value={m.siliconeTop} min={3} max={30} onChange={(siliconeTop) => set({ siliconeTop })} />
+      {glove ? (
+        <>
+          <h3>Glove and shell</h3>
+          <NumberRow label="Glove thickness" value={m.gloveThickness} min={3} max={15} onChange={(gloveThickness) => set({ gloveThickness })} />
+          <NumberRow label="Shell wall" value={m.wall} min={1.6} max={8} step={0.2} onChange={(wall) => set({ wall })} />
+        </>
+      ) : (
+        <>
+          <h3>Housing</h3>
+          <SelectRow label="Shape" value={m.shape} options={[['box', 'Box'], ['cylinder', 'Cylinder']]} onChange={(shape) => set({ shape })} />
+          <NumberRow label="Silicone at the sides" value={m.siliconeSide} min={3} max={30} onChange={(siliconeSide) => set({ siliconeSide })} />
+          <NumberRow label="Silicone on top" value={m.siliconeTop} min={3} max={30} onChange={(siliconeTop) => set({ siliconeTop })} />
+        </>
+      )}
 
       <h3>Cast channels</h3>
-      {m.style === 'one-piece' ? (
+      {!glove && m.style === 'one-piece' ? (
         <>
           <SelectRow
             label="Cast opening"
@@ -114,19 +136,28 @@ export function MoldPanel({ view, setView }: { view: ViewOptions; setView: (v: V
           />
           {r && r.style === 'one-piece' && <p className="muted small">{r.mode === 'open' ? 'Open base: you pour straight into the flat bottom of the model.' : `Sprue: the model stands ${r.lift} mm up on a pour channel with a cup at its foot.`}</p>}
         </>
+      ) : glove ? (
+        <p className="muted small">The pour channel runs up from the top of the model through the flanges to a pour cup at the top edge. It starts on the +Y side of the model; turn the model about Z in step 2 to choose that side.</p>
       ) : (
         <p className="muted small">The pour channel runs up the insert from the model to the silicone surface, ending in a pour cup. It starts on the +Y side of the model; turn the model about Z in step 2 to choose that side.</p>
       )}
       <SelectRow label="Cast vents" value={m.vents} options={[['auto', 'Automatic'], ['off', 'Off']]} onChange={(vents) => set({ vents })} />
-      {m.vents === 'auto' && m.style === 'one-piece' && (
+      {m.vents === 'auto' && !glove && m.style === 'one-piece' && (
         <SelectRow label="Vent rods" value={m.rods} options={[['printed', 'Printed on the plate'], ['own', 'My own Ø 3 mm skewers']]} onChange={(rods) => set({ rods })} />
       )}
 
       <details className="advanced">
         <summary>Advanced</summary>
-        <NumberRow label="Wall thickness" value={m.wall} min={1.6} max={8} step={0.2} onChange={(wall) => set({ wall })} />
+        {!glove && <NumberRow label="Wall thickness" value={m.wall} min={1.6} max={8} step={0.2} onChange={(wall) => set({ wall })} />}
         <NumberRow label="Fit clearance" value={m.clearance} min={0.1} max={0.6} step={0.05} title="Gap per side for pins, tongue and clips" onChange={(clearance) => set({ clearance })} />
-        <SelectRow label="Fasteners" value={m.fastener} options={[['clips', 'Printed clips'], ['none', 'None (tape)']]} onChange={(fastener) => set({ fastener })} />
+        {glove ? (
+          <>
+            <NumberRow label="Flange width" value={m.flangeWidth} min={6} max={25} onChange={(flangeWidth) => set({ flangeWidth })} />
+            <NumberRow label="Silicone funnel Ø" value={m.funnelDia} min={8} max={30} onChange={(funnelDia) => set({ funnelDia })} />
+          </>
+        ) : (
+          <SelectRow label="Fasteners" value={m.fastener} options={[['clips', 'Printed clips'], ['none', 'None (tape)']]} onChange={(fastener) => set({ fastener })} />
+        )}
         <NumberRow label="Sprue Ø" value={m.sprueDia} min={4} max={15} onChange={(sprueDia) => set({ sprueDia })} />
         <NumberRow label="Pour cup Ø" value={m.cupDia} min={12} max={40} onChange={(cupDia) => set({ cupDia })} />
         {m.rods === 'printed' && <NumberRow label="Vent Ø" value={m.ventDia} min={1.5} max={3} step={0.1} onChange={(ventDia) => set({ ventDia })} />}
@@ -141,7 +172,7 @@ export function MoldPanel({ view, setView }: { view: ViewOptions; setView: (v: V
         Explode
         <input type="range" min={0} max={1} step={0.01} value={view.explode} onChange={(e) => setView({ ...view, explode: parseFloat(e.target.value) })} />
       </label>
-      <label className="check"><input type="checkbox" checked={view.showWalls} onChange={(e) => setView({ ...view, showWalls: e.target.checked })} /> Walls and clips</label>
+      <label className="check"><input type="checkbox" checked={view.showWalls} onChange={(e) => setView({ ...view, showWalls: e.target.checked })} /> {glove ? 'Shell' : 'Walls and clips'}</label>
       <label className="check"><input type="checkbox" checked={view.showSilicone} onChange={(e) => setView({ ...view, showSilicone: e.target.checked })} /> Silicone</label>
 
       <MoldSummary />
@@ -167,8 +198,17 @@ export function MoldSummary() {
             <tbody>
               <tr><td>Silicone</td><td>{(r.siliconeVolume / 1000).toFixed(0)} ml · {r.siliconeGrams.toFixed(0)} g · ≈ {r.siliconeCost.toFixed(2)}</td></tr>
               <tr><td>Plastic</td><td>{r.plasticGrams.toFixed(0)} g · ≈ {r.plasticCost.toFixed(2)}</td></tr>
+              {r.style === 'glove' ? (
+                <>
+                  <tr><td>Glove A / B</td><td>{r.pours!.map((x) => (x.volume / 1000).toFixed(0)).join(' / ')} ml, poured at once</td></tr>
+                  <tr><td>Shell size</td><td>{r.innerSize[0].toFixed(0)} × {r.innerSize[1].toFixed(0)} mm · {r.pins} pins</td></tr>
+                  <tr><td>Parting line</td><td>{r.partingHeight!.toFixed(1)} mm up · step {r.step!.depth} mm</td></tr>
+                  <tr><td>Silicone vents</td><td>A {r.shellVents![0]} · B {r.shellVents![1]} (plus the funnels)</td></tr>
+                </>
+              ) : (
               <tr><td>Inside of walls</td><td>{r.shape === 'box' ? `${r.innerSize[0].toFixed(0)} × ${r.innerSize[1].toFixed(0)}` : `Ø ${r.innerSize[0].toFixed(0)}`} mm</td></tr>
-              {r.style === 'two-part' ? (
+              )}
+              {r.style === 'glove' ? null : r.style === 'two-part' ? (
                 <>
                   <tr><td>Parting line</td><td>{r.partingHeight!.toFixed(1)} mm up · step {r.step!.depth} mm on 3 sides</td></tr>
                   <tr><td>Fill silicone to</td><td>{r.fillHeight.toFixed(1)} mm, both sides</td></tr>

@@ -1,5 +1,13 @@
 /** Settings for the silicone box mold (plan 5.2 + 5.5). All lengths in mm. */
 export interface BoxMoldParams {
+  /** box: silicone poured in a printed box. glove: even silicone glove in a contoured printed shell. */
+  type: 'box' | 'glove';
+  /** Glove: silicone thickness around the model. */
+  gloveThickness: number;
+  /** Glove: width of the shell flanges around the cavity. */
+  flangeWidth: number;
+  /** Glove: silicone pour funnel diameter (top). */
+  funnelDia: number;
   /**
    * two-part: the model is split at a horizontal parting plane; each half is
    * printed standing on its own flat parting plate with half of the runner and
@@ -34,6 +42,10 @@ export interface BoxMoldParams {
 }
 
 export const DEFAULT_BOX_PARAMS: BoxMoldParams = {
+  type: 'box',
+  gloveThickness: 6,
+  flangeWidth: 10,
+  funnelDia: 15,
   style: 'two-part',
   partingHeight: null,
   shape: 'box',
@@ -83,6 +95,10 @@ export const BOX = {
   insertGroove: 1.5,
   /** Insert height above the walls, to pull it out of the silicone. */
   insertGrip: 5,
+  /** Glove shell: flange thickness, alignment pin diameter, silicone vent diameter. */
+  gloveFlange: 5,
+  glovePinDia: 4,
+  gloveVentDia: 3,
   /** Minimum flat bottom (both directions) for an "open base" cast opening. */
   openBaseMin: 15,
 } as const;

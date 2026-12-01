@@ -7,6 +7,7 @@ import { checkAirTraps, type AirPocket } from '../features/airtrap';
 import { BOX, type BoxMoldParams } from './params';
 import { housingOutline, buildHousing } from './housing';
 import { buildTwoPartMold } from './twopart';
+import { buildGloveMold } from './glove';
 
 /**
  * Silicone box mold (plan 5.2) with cast channels and alignment (5.5).
@@ -39,7 +40,7 @@ export interface PrintFile {
 }
 
 export interface MoldReport {
-  style: 'two-part' | 'one-piece';
+  style: 'two-part' | 'one-piece' | 'glove';
   mode: 'open' | 'sprue';
   lift: number;
   gate: Vec3 | null;
@@ -68,6 +69,11 @@ export interface MoldReport {
   /** Overlap volume between parts that should only touch (mm³). */
   collisions: { a: string; b: string; volume: number }[];
   warnings: string[];
+  /** Glove: silicone per glove piece (both poured at once). */
+  pours?: { name: string; volume: number }[];
+  /** Glove: alignment pin holes, silicone vents in each shell half. */
+  pins?: number;
+  shellVents?: number[];
 }
 
 export interface MoldResult {
@@ -103,7 +109,9 @@ export function toPrintBed(mesh: MeshData): MeshData {
 
 export function buildBoxMold(wasm: ManifoldToplevel, placedMaster: MeshData, params: BoxMoldParams): MoldResult {
   return withGc(wasm, () =>
-    params.style === 'two-part' ? buildTwoPartMold(wasm, placedMaster, params) : build(wasm, placedMaster, params),
+    params.type === 'glove'
+      ? buildGloveMold(wasm, placedMaster, params)
+      : params.style === 'two-part' ? buildTwoPartMold(wasm, placedMaster, params) : build(wasm, placedMaster, params),
   );
 }
 

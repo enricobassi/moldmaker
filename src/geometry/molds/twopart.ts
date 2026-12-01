@@ -1,4 +1,4 @@
-import type { ManifoldToplevel, Manifold } from 'manifold-3d/manifold';
+import type { ManifoldToplevel, Manifold, CrossSection } from 'manifold-3d/manifold';
 import type { MeshData } from '../types';
 import { fromMeshData, toMeshData } from '../manifold';
 import { ZColumnIndex } from '../raycast';
@@ -93,67 +93,11 @@ export function buildTwoPartMold(wasm: ManifoldToplevel, placedMaster: MeshData,
   // Model frame: +Y is up when casting. The silicone surface is siliconeTop above the model.
   const Yf = bb.max[1] + params.siliconeTop;
 
-  // 1. Gate at the section's +Y extreme; runner straight up to the silicone surface.
-  let gx = 0, gy = -Infinity;
-  for (const poly of section.toPolygons()) for (const [x, y] of poly) if (y > gy) { gy = y; gx = x; }
-  const alongY = (x: number, z: number, y0: number, len: number, r0: number, r1: number) =>
-    Manifold.cylinder(len, r0, r1, 32).rotate([-90, 0, 0]).translate([x, y0, z]);
-  const r = params.sprueDia / 2, gr = (0.6 * params.sprueDia) / 2;
   const fillMin = Math.min(h - Zm, Hm - h) + params.siliconeTop;
-  const cupR = Math.max(r, Math.min(params.cupDia / 2, fillMin - 2));
-  const avail = Yf - gy;
-  const gateLen = Math.min(BOX.gateLength, Math.max(0.5, avail * 0.3));
-  const cupLen = Math.max(0, Math.min(BOX.cupHeight, (avail - gateLen) * 0.7));
-  const runnerParts = [alongY(gx, h, gy - 1.5, gateLen + 1.5 + 0.01, gr, gr)];
-  const sprueLen = avail - gateLen - cupLen;
-  if (sprueLen > 0.01) runnerParts.push(alongY(gx, h, gy + gateLen, sprueLen + 0.01, r, r));
-  // The cup ends exactly at the silicone surface so the channel opens there.
-  runnerParts.push(alongY(gx, h, Yf - cupLen, cupLen, r, cupR));
-  if (avail < 4) warnings.push('The silicone above the model is very thin. Raise "Silicone on top".');
-  const runner = Manifold.union(runnerParts);
-
-  // 2. Cast vents: local highest points when casting, run straight up to the surface.
-  const turned = toMeshData(master.rotate([-90, 0, 0])); // y' = z, z' = -y (air rises towards -z')
-  const turnedIndex = new ZColumnIndex(turned);
-  const { points } = findVentPoints(turned, { minZ: -Infinity, exclude: [[gx, h, -gy]], excludeRadius: 5 });
-  const ventPts: Vec3[] = [];
-  const ventRods: Manifold[] = [];
-  const vr = params.ventDia / 2;
-  if (params.vents === 'auto') {
-    let offPlane = false;
-    for (const [x, yp0, zp] of points) {
-      // If the high point runs along an edge that reaches the parting line at
-      // the same height, vent it there: no bridge to print.
-      let yp = yp0;
-      if (Math.abs(yp - h) > vr) {
-        const atPlane = turnedIndex.hitsZ(x + 1.234e-5, h + 2.345e-5);
-        if (atPlane.length && Math.abs(atPlane[0] - zp) < 0.3) yp = h;
-      }
-      const world: Vec3 = [x, -zp, yp];
-      // Blocked if the model is higher up on the vent's line.
-      let blocked = false;
-      for (const [dx, dz] of [[0, 0], [vr, 0], [-vr, 0], [0, vr], [0, -vr]]) {
-        for (const hz of turnedIndex.hitsZ(x + dx + 1.234e-5, yp + dz + 2.345e-5)) if (hz < zp - 0.05) blocked = true;
-      }
-      if (blocked) {
-        warnings.push(`Air may collect at (${world.map(tmpl).join(', ')}) mm where no vent can reach. Turn the model or change the parting height.`);
-        continue;
-      }
-      ventRods.push(alongY(x, world[2], world[1] - BOX.overlap, Yf - world[1] + BOX.overlap, vr, vr));
-      ventPts.push(world);
-      if (Math.abs(world[2] - h) > vr) offPlane = true;
-    }
-    if (offPlane) warnings.push('Some vents run along one half, away from the parting line. They print as thin bridges over the insert; enable supports for them, or turn vents off and pierce the silicone with a wire after curing.');
-  }
-  const rods = Manifold.union([runner, ...ventRods]);
-  const masterPlus = master.add(rods);
-
-  // 3. Air-trap check in casting orientation, open at the silicone surface.
-  const air = checkAirTraps(toMeshData(masterPlus.rotate([-90, 0, 0]).translate([0, 0, Yf])));
-  if (air.pockets.length) {
-    const total = air.pockets.reduce((sum, p) => sum + p.volume, 0);
-    warnings.push(`Air may be trapped in ${air.pockets.length} spot${air.pockets.length > 1 ? 's' : ''} when casting (≈ ${total.toFixed(0)} mm³). Tilt the mold while pouring, or turn the model.`);
-  }
+  const ch = splitChannels(wasm, master, section, h, Yf, Math.max(params.sprueDia / 2, Math.min(params.cupDia / 2, fillMin - 2)), params);
+  warnings.push(...ch.warnings);
+  if (Yf - ch.gy < 4) warnings.push('The silicone above the model is very thin. Raise "Silicone on top".');
+  const { gx, gy, rods, masterPlus, ventPts, air } = ch;
 
   // 4. Mold frame. The insert is two plates of thickness T/2 meeting at y = 0,
   //    which is also the seam between the two wall halves.
@@ -320,4 +264,98 @@ export function buildTwoPartMold(wasm: ManifoldToplevel, placedMaster: MeshData,
     warnings,
   };
   return { scene, files, report };
+}
+
+export interface SplitChannels {
+  /** Gate (top of the parting section). */
+  gx: number;
+  gy: number;
+  rods: Manifold;
+  masterPlus: Manifold;
+  ventPts: Vec3[];
+  warnings: string[];
+  air: ReturnType<typeof checkAirTraps>;
+}
+
+/**
+ * Cast channels for a model split at z = h, cast with +Y up (model frame):
+ * gate at the section's +Y extreme, sprue straight up to y = top ending in a
+ * pour cup (radius up to cupMax), and vents straight up from every local
+ * highest point. `ventTop` can stop a vent lower (e.g. at the glove surface).
+ * Also runs the air-trap check of the cavity.
+ */
+export function splitChannels(
+  wasm: ManifoldToplevel,
+  master: Manifold,
+  section: CrossSection,
+  h: number,
+  top: number,
+  cupMax: number,
+  params: Pick<BoxMoldParams, 'sprueDia' | 'cupDia' | 'ventDia' | 'vents'>,
+  ventTop?: (x: number, y: number, z: number) => number,
+): SplitChannels {
+  const { Manifold } = wasm;
+  const warnings: string[] = [];
+  const Yf = top;
+  let gx = 0, gy = -Infinity;
+  for (const poly of section.toPolygons()) for (const [x, y] of poly) if (y > gy) { gy = y; gx = x; }
+  const alongY = (x: number, z: number, y0: number, len: number, r0: number, r1: number) =>
+    Manifold.cylinder(len, r0, r1, 32).rotate([-90, 0, 0]).translate([x, y0, z]);
+  const r = params.sprueDia / 2, gr = (0.6 * params.sprueDia) / 2;
+  const cupR = Math.max(r, Math.min(params.cupDia / 2, cupMax));
+  const avail = Yf - gy;
+  const gateLen = Math.min(BOX.gateLength, Math.max(0.5, avail * 0.3));
+  const cupLen = Math.max(0, Math.min(BOX.cupHeight, (avail - gateLen) * 0.7));
+  const runnerParts = [alongY(gx, h, gy - 1.5, gateLen + 1.5 + 0.01, gr, gr)];
+  const sprueLen = avail - gateLen - cupLen;
+  if (sprueLen > 0.01) runnerParts.push(alongY(gx, h, gy + gateLen, sprueLen + 0.01, r, r));
+  // The cup ends exactly at y = top so the channel opens there.
+  runnerParts.push(alongY(gx, h, Yf - cupLen, cupLen, r, cupR));
+  const runner = Manifold.union(runnerParts);
+
+  // Cast vents: local highest points when casting, straight up.
+  const turned = toMeshData(master.rotate([-90, 0, 0])); // y' = z, z' = -y (air rises towards -z')
+  const turnedIndex = new ZColumnIndex(turned);
+  const { points } = findVentPoints(turned, { minZ: -Infinity, exclude: [[gx, h, -gy]], excludeRadius: 5 });
+  const ventPts: Vec3[] = [];
+  const ventRods: Manifold[] = [];
+  const vr = params.ventDia / 2;
+  if (params.vents === 'auto') {
+    let offPlane = false;
+    for (const [x, yp0, zp] of points) {
+      // If the high point runs along an edge that reaches the parting line at
+      // the same height, vent it there: no bridge to print.
+      let yp = yp0;
+      if (Math.abs(yp - h) > vr) {
+        const atPlane = turnedIndex.hitsZ(x + 1.234e-5, h + 2.345e-5);
+        if (atPlane.length && Math.abs(atPlane[0] - zp) < 0.3) yp = h;
+      }
+      const world: Vec3 = [x, -zp, yp];
+      // Blocked if the model is higher up on the vent's line.
+      let blocked = false;
+      for (const [dx, dz] of [[0, 0], [vr, 0], [-vr, 0], [0, vr], [0, -vr]]) {
+        for (const hz of turnedIndex.hitsZ(x + dx + 1.234e-5, yp + dz + 2.345e-5)) if (hz < zp - 0.05) blocked = true;
+      }
+      if (blocked) {
+        warnings.push(`Air may collect at (${world.map(tmpl).join(', ')}) mm where no vent can reach. Turn the model or change the parting height.`);
+        continue;
+      }
+      const inPlane = Math.abs(world[2] - h) <= vr;
+      const end = inPlane || !ventTop ? Yf : ventTop(world[0], world[1], world[2]);
+      ventRods.push(alongY(x, world[2], world[1] - BOX.overlap, end - world[1] + BOX.overlap, vr, vr));
+      ventPts.push(world);
+      if (!inPlane) offPlane = true;
+    }
+    if (offPlane) warnings.push('Some vents run along one half, away from the parting line. They print as thin bridges over the insert; enable supports for them, or turn vents off and pierce the silicone with a wire after curing.');
+  }
+  const rods = Manifold.union([runner, ...ventRods]);
+  const masterPlus = master.add(rods);
+
+  // Air-trap check in casting orientation, open at y = top.
+  const air = checkAirTraps(toMeshData(masterPlus.rotate([-90, 0, 0]).translate([0, 0, Yf])));
+  if (air.pockets.length) {
+    const total = air.pockets.reduce((sum, p) => sum + p.volume, 0);
+    warnings.push(`Air may be trapped in ${air.pockets.length} spot${air.pockets.length > 1 ? 's' : ''} when casting (≈ ${total.toFixed(0)} mm³). Tilt the mold while pouring, or turn the model.`);
+  }
+  return { gx, gy, rods, masterPlus, ventPts, warnings, air };
 }

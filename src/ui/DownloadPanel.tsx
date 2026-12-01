@@ -30,7 +30,7 @@ export function DownloadPanel() {
     const project = {
       app: 'MoldMaker',
       version: APP_VERSION,
-      moldType: mold.report.style === 'two-part' ? 'two-part box' : 'one-piece box',
+      moldType: mold.report.style === 'glove' ? 'glove + shell' : mold.report.style === 'two-part' ? 'two-part box' : 'one-piece box',
       source: { fileName: p.fileName, units: p.units, rotation: p.rotation, scale: p.scale },
       params: p.moldParams,
     };
