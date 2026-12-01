@@ -74,17 +74,24 @@ describe('glove + shell mold', () => {
     for (const id of ['shellA', 'shellB', 'insertA', 'insertB']) expect(part(r, id).boundingBox().min[2], id).toBeCloseTo(0, 3);
   });
 
-  it('the step: glove A has a raised band round the cavity that fills a recess in glove B', () => {
+  it('the step: a plateau round the model, one wall, then one shifted plane to the edge', () => {
     const r = results.get('sphere')!;
     const gloveA = part(r, 'siliconeA'), gloveB = part(r, 'siliconeB');
+    const insertA = part(r, 'insertA');
+    const w = r.report.step!.width;
     // Close the glove: B moves onto A's parting face (the inserts are 8 mm thick together).
-    const lip = gloveA.trimByPlane([0, 1, 0], -4 + 0.05);
-    expect(lip.volume()).toBeGreaterThan(50);
     expect(gloveA.intersect(gloveB.translate([0, -8, 0])).volume()).toBeLessThan(1);
-    // The band hugs the cavity: from the sphere's outline (r 20) out to the offset line, not to the glove edge.
-    const bb = lip.boundingBox();
-    expect(bb.max[0]).toBeLessThan(20 + r.report.step!.width + 0.5);
-    expect(bb.min[0]).toBeGreaterThan(-(20 + r.report.step!.width + 0.5));
+    // Glove A reaches past the cut plane only outside the plateau (radius 20 + w round the sphere).
+    const beyond = gloveA.trimByPlane([0, 1, 0], -4 + 0.05);
+    expect(beyond.volume()).toBeGreaterThan(50);
+    const core = wasm.Manifold.cylinder(40, 20 + w - 0.5, 20 + w - 0.5, 64, true).rotate([90, 0, 0]).translate([0, -4, part(r, 'masterA').boundingBox().min[2] + 20]);
+    expect(beyond.intersect(core).volume()).toBeLessThan(1);
+    // Insert A keeps its full face on the plateau and is lowered everywhere else, out to its edge.
+    const face = insertA.trimByPlane([0, -1, 0], 4 - 0.05).trimByPlane([0, 1, 0], -4 - 0.05);
+    const fb = face.boundingBox();
+    expect(fb.max[0] - fb.min[0]).toBeLessThan(2 * (20 + w) + 1);
+    // Shell A's flange comes down to the lowered plane, so it still seats on insert A.
+    expect(part(r, 'shellA').boundingBox().max[1]).toBeCloseTo(-4 + 2, 1);
   });
 
   it('writes glove instructions and zips all parts', () => {

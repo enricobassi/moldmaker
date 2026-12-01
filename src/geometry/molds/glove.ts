@@ -426,32 +426,41 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
 
   // 6. Mold-frame parts.
   const slab = (cs: CrossSection, y0: number, y1: number) => cs.extrude(y1 - y0).rotate([90, 0, 0]).translate([0, y1, dz]);
-  // Step: a band from the model's outline out to an offset line. Inside it
-  // the parting face is set back on insert A and raised on insert B, so glove
-  // A gets a raised band round the cavity that seats in a matching recess in
-  // glove B; outside it both faces are one flat plane out to the edge.
-  const rows: CrossSection[] = [];
-  for (let j = 0; j < grid.ny; j++) {
-    let start = -1;
-    for (let i = 0; i <= grid.nx; i++) {
-      const k = j * grid.nx + i;
-      const inside = i < grid.nx && sides[0].U[k] !== NONE && sides[1].U[k] !== NONE;
-      if (inside && start < 0) start = i;
-      if (!inside && start >= 0) {
-        rows.push(CrossSection.square([(i - start) * g, g]).translate([grid.x0 + (start - 0.5) * g, grid.y0 + (j - 0.5) * g]));
-        start = -1;
+  // Step: one step on the parting faces. From the model's outline out to an
+  // offset line the parting face is the plane of the cut (a plateau round the
+  // model); at the offset line a perpendicular wall; outside it a single plane,
+  // shifted by the step depth, out to the edge of the parts. On side A the
+  // plateau stands proud (insert A is lowered outside it, and glove A and
+  // shell A reach down to the lower plane); on side B it is a matching recess.
+  const footRows = (test: (k: number) => boolean) => {
+    const rows: CrossSection[] = [];
+    for (let j = 0; j < grid.ny; j++) {
+      let start = -1;
+      for (let i = 0; i <= grid.nx; i++) {
+        const inside = i < grid.nx && test(j * grid.nx + i);
+        if (inside && start < 0) start = i;
+        if (!inside && start >= 0) {
+          rows.push(CrossSection.square([(i - start) * g, g]).translate([grid.x0 + (start - 0.5) * g, grid.y0 + (j - 0.5) * g]));
+          start = -1;
+        }
       }
     }
-  }
-  const footprint = CrossSection.union(rows).offset(-g, 'Round', 2, 24);
+    return CrossSection.union(rows);
+  };
+  // Where glove A meets the parting plane (else it is shell A's flange).
+  const footA = footRows((k) => sides[0].U[k] !== NONE);
   const stepW = Math.max(2, Math.min(4, t - 2));
-  let band = section.offset(stepW, 'Round', 2, 48).intersect(footprint).subtract(section);
   const cut = (x: number, y: number, half: number) => CrossSection.square([2 * half, ry1 - y + 1]).translate([x - half, y]);
-  band = band.subtract(cut(gx, gy - 3, sprueR + 1.5));
-  for (const v of inPlaneVents) band = band.subtract(cut(v[0], v[1] - 2, vr + 1.5));
+  // The plateau, plus strips along the sprue and in-plane vents (their half
+  // rods are printed on the inserts, so the face under them stays level).
+  let plateau = section.offset(stepW, 'Round', 2, 48).add(cut(gx, gy - 3, sprueR + 1.5));
+  for (const v of inPlaneVents) plateau = plateau.add(cut(v[0], v[1] - 2, vr + 1.5));
   const rect = CrossSection.square([rx1 - rx0, ry1 - ry0]).translate([rx0, ry0]);
-  const lipA = slab(band, -T / 2, -T / 2 + s);
-  const raisedB = slab(band, T / 2, T / 2 + s);
+  const outer = rect.subtract(plateau);
+  const lipA = slab(outer, -T / 2, -T / 2 + s); // taken off insert A
+  const skirtA = slab(outer.intersect(footA), -T / 2, -T / 2 + s); // glove A reaches down here
+  const flangeA = slab(outer.subtract(footA), -T / 2, -T / 2 + s); // shell A's flange reaches down here
+  const raisedB = slab(outer, T / 2, T / 2 + s); // added to insert B
 
   // Bolt holes (M4) through the flanges and inserts, along the edges.
   const boltD = BOX.glovePinDia;
@@ -484,11 +493,12 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
   const sideParts = built.map(({ sd, cavity, shell, pins }) => {
     const cav = localToMold(cavity, sd.name);
     let glove = cav.subtract(litePiece[sd.name]);
-    if (sd.name === 'A') glove = glove.add(lipA);
+    if (sd.name === 'A') glove = glove.add(skirtA);
     else glove = glove.subtract(insertB);
     if (pins) glove = glove.subtract(localToMold(pins, sd.name));
     let sh = localToMold(shell, sd.name).subtract(sideRods[sd.name]);
-    if (sd.name === 'B') sh = sh.subtract(raisedB);
+    if (sd.name === 'A') sh = sh.add(flangeA);
+    else sh = sh.subtract(raisedB);
     sh = minus(sh, boltHoles);
     return { glove, shell: sh };
   });
