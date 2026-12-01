@@ -136,6 +136,7 @@ function PartingSection() {
           ))}
         </div>
       )}
+      <SplitAdjust />
       {applied && applied.undercutPct >= 0.05 && (
         <div className="msg msg-warn">
           <span className="icon">!</span>
@@ -147,5 +148,56 @@ function PartingSection() {
       )}
       {ps.ms !== null && ps.candidates.length > 0 && <p className="muted small">Searched in {(ps.ms / 1000).toFixed(1)} s.</p>}
     </>
+  );
+}
+
+/** Fine-tune the split: turn the model about the plane, move the plane. */
+function SplitAdjust() {
+  const p = useProject();
+  const h = p.moldParams.partingHeight;
+  if (!p.mesh) return null;
+  if (h === null) {
+    return (
+      <p className="muted small">
+        Or set the split by hand: <button className="link small" onClick={() => p.rotateSplit('z', 0)}>show a parting plane</button>
+      </p>
+    );
+  }
+  const sv = p.splitView;
+  const current = sv && sv.rotation === p.rotation && sv.height === h;
+  return (
+    <div className="split-adjust">
+      <h3>Adjust the split</h3>
+      <p className="muted small">Turn the model while the parting plane (blue) stays put, or move the plane up and down.</p>
+      <div className="rotate-grid">
+        {(['x', 'y', 'z'] as const).map((axis) => (
+          <div key={axis} className="rotate-row">
+            <span>Turn {axis.toUpperCase()}</span>
+            <button onClick={() => p.rotateSplit(axis, -15)}>−15°</button>
+            <button onClick={() => p.rotateSplit(axis, -5)}>−5°</button>
+            <button onClick={() => p.rotateSplit(axis, 5)}>+5°</button>
+            <button onClick={() => p.rotateSplit(axis, 15)}>+15°</button>
+          </div>
+        ))}
+        <div className="rotate-row">
+          <span>Plane</span>
+          <button onClick={() => p.setPartingHeight(h - 5)}>−5</button>
+          <button onClick={() => p.setPartingHeight(h - 1)}>−1</button>
+          <input
+            type="number"
+            step={0.5}
+            value={+h.toFixed(2)}
+            onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) p.setPartingHeight(v); }}
+            aria-label="Parting plane height (mm)"
+          />
+          <button onClick={() => p.setPartingHeight(h + 1)}>+1</button>
+          <button onClick={() => p.setPartingHeight(h + 5)}>+5</button>
+        </div>
+      </div>
+      <p className="small">
+        {current ? (sv!.pct < 0.05 ? 'No undercuts.' : `Undercuts: ${sv!.pct.toFixed(1)} % of the surface (red).`) : 'Checking undercuts…'}{' '}
+        <button className="link small" onClick={() => p.setPartingHeight(null)}>Hide plane (automatic split)</button>
+      </p>
+    </div>
   );
 }

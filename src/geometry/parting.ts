@@ -329,6 +329,21 @@ export function undercutTriangles(mesh: MeshData, d: Vec3, h: number, tolerance 
   return Uint32Array.from(out);
 }
 
+/** Undercut triangles and the undercut share (%) of the split (d, h). */
+export function analyzeSplit(mesh: MeshData, d: Vec3, h: number, tolerance = 1): { triangles: Uint32Array; pct: number } {
+  const pre = prepare(mesh);
+  const all = sample(mesh.indices.length / 3, Infinity);
+  const dd = evaluate(pre, norm(d), all, tolerance, 'full');
+  const out: number[] = [];
+  let cost = 0;
+  for (let i = 0; i < all.length; i++) {
+    const w = dd.z[i] > h ? dd.wUp[i] : dd.wDown[i];
+    cost += w * dd.area[i];
+    if (w > 0) out.push(all[i]);
+  }
+  return { triangles: Uint32Array.from(out), pct: (100 * cost) / (pre.totalArea || 1) };
+}
+
 /** Undercut cost of the best plane height for every given direction, plus the best height. */
 export function costAlong(mesh: MeshData, d: Vec3, tolerance = 1) {
   const pre = prepare(mesh);

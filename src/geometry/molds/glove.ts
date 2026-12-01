@@ -197,7 +197,7 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
 
 
   // 4. Mold frame placement.
-  const dz = -ry0; // rectangle bottom on the base plate (z' = 0)
+  const dz = -ry0; // rectangle bottom on the table (z' = 0)
   const toMold = (m: Manifold, dy: number) => m.translate([0, 0, -h]).rotate([90, 0, 0]).translate([0, dy, dz]);
   const localToMold = (m: Manifold, name: 'A' | 'B') =>
     name === 'A' ? m.rotate([90, 0, 0]).translate([0, -T / 2, dz]) : m.rotate([90, 0, 0]).mirror([0, 1, 0]).translate([0, T / 2, dz]);
@@ -208,49 +208,48 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
   const rodsA = toMold(rodsOnly.trimByPlane([0, 0, 1], h), -T / 2), rodsB = toMold(rodsOnly.trimByPlane([0, 0, -1], -h), T / 2);
   const piece = { A: pieceA, B: pieceB };
 
-  // 5. Glove cavity and shell per side (local frame), plus funnel and vents.
-  const flangePlate = Manifold.cube([rx1 - rx0, ry1 - ry0, F]).translate([rx0, ry0, 0]);
-  // Boss around the sprue and cup where they run up through the flange.
-  const bossTop = ry1 - BOX.cupHeight - 2;
+  // 5. Shells (local frame of each side). Everything added to a shell is a
+  //    column that reaches the flat back (u = back), so a shell prints back
+  //    down, cavity open to the top, without supports, and stands straight.
   const alongY = (x: number, u: number, y0: number, y1: number, r0: number, r1 = r0) =>
     Manifold.cylinder(Math.max(0.01, y1 - y0), r0, r1, 24).rotate([-90, 0, 0]).translate([x, y0, u]);
   const funnelR = params.funnelDia / 2, funnelHole = Math.max(3.5, funnelR * 0.55);
+  const funnelH = 12, funnelOut = funnelR + 2;
   const sVentR = BOX.gloveVentDia / 2;
+  const bossTop = ry1 - BOX.cupHeight - 2;
+  const ribT = 2, ribSpacing = 18, wallT = 2;
+  const pinL = 4, pinNeck = 1.5, pinHead = 3, ribH = 1.5;
+  const funnelXs: number[] = [];
+
   const built = sides.map((sd) => {
-    let maxU = 0, maxS = Math.max(F, cupR + 3);
+    let maxU = 0, back = Math.max(F, cupR + 3);
     let si0 = grid.nx, si1 = 0, sj0 = grid.ny, sj1 = 0;
     for (let k = 0; k < N; k++) {
       if (sd.U[k] > maxU) maxU = sd.U[k];
       if (sd.S[k] === NONE) continue;
-      if (sd.S[k] > maxS) maxS = sd.S[k];
+      if (sd.S[k] > back) back = sd.S[k];
       const i = k % grid.nx, j = Math.floor(k / grid.nx);
       si0 = Math.min(si0, i); si1 = Math.max(si1, i); sj0 = Math.min(sj0, j); sj1 = Math.max(sj1, j);
     }
-    // One cell of margin, so the slab's edges are outside the footprint.
-    si0 = Math.max(0, si0 - 1); sj0 = Math.max(0, sj0 - 1);
-    si1 = Math.min(grid.nx - 1, si1 + 1); sj1 = Math.min(grid.ny - 1, sj1 + 1);
-    // Cavity reaching below the plane (to cut the shell cleanly); outside
-    // the footprint its top sits below the plane.
-    const cavitySub = fromMeshData(wasm, heightSlab(grid, sd.U, si0, si1, sj0, sj1, -0.5, -1));
-    const cavity = cavitySub.trimByPlane([0, 0, 1], 0);
-    const dome = fromMeshData(wasm, heightSlab(grid, sd.S, si0, si1, sj0, sj1, -0.5, -1.5));
-    const boss = Manifold.union([
-      alongY(gx, 0, gy, bossTop + 0.01, sprueR + 3),
-      alongY(gx, 0, bossTop, ry1, cupR + 3),
-    ]).intersect(flangePlate.scale([1, 1, 10]).translate([0, 0, -1]));
-    let shell = Manifold.union([dome, flangePlate, boss]).trimByPlane([0, 0, 1], 0).subtract(cavitySub);
+    back = Math.ceil(back + 0.5);
+    // Column: a cylinder along y at height u, filled out to the back.
+    const column = (x: number, u: number, y0: number, y1: number, r0: number, r1 = r0) =>
+      Manifold.hull([alongY(x, u, y0, y1, r0, r1), alongY(x, back, y0, y1, r0, r1)]);
 
-    // Silicone pour: funnel at the highest point of the cavity, clear of the
-    // flange (so it runs up through the shell) and of the sprue.
+    // Silicone funnel: at the highest point of the cavity, with room above
+    // the top edge clear of the cast pour cup.
     const nk = Math.max(1, Math.ceil(maxU / g));
+    const clearCup = (x: number, u: number) =>
+      (Math.abs(x - gx) >= cupR + 3 + funnelOut + 1 || u - funnelOut >= cupR + 4) &&
+      inPlaneVents.every((v) => Math.abs(x - v[0]) >= vr + funnelOut + 1 || u - funnelOut >= vr + 1);
     const found: { best: { x: number; u: number; y: number } | null } = { best: null };
-    for (const minU of [F + funnelHole + 1, funnelHole + 1]) {
+    for (const strict of [true, false]) {
       for (let i = 0; i < grid.nx; i++) {
         const x = grid.x0 + i * g;
+        if (x - funnelOut < rx0 + wallT || x + funnelOut > rx1 - wallT) continue;
         for (let k = 0; k <= nk; k++) {
           const u = k * g;
-          if (u < minU) continue;
-          if (Math.abs(x - gx) < cupR + funnelHole + 2 && u < cupR + funnelHole + 2) continue;
+          if (u < funnelHole + 1 || (strict && !clearCup(x, u))) continue;
           const y = yTopOf(sd.U, x, u);
           if (y === NONE) continue;
           if (!found.best || y > found.best.y + 1e-6) found.best = { x, u, y };
@@ -259,16 +258,110 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
       if (found.best) break;
     }
     const best = found.best;
+
+    // Grip: T-pins standing on the inside of the shell, each tied to the
+    // cavity edge by a low rib. The silicone flows round the heads and snaps
+    // over them, so each glove half stays seated in its shell.
+    const U = sd.U.slice();
+    const pinSolids: Manifold[] = [];
+    if (params.gloveGrip) {
+      const M = sd.name === 'A' ? MA : MB;
+      const spots: [number, number][] = [];
+      const step = Math.max(1, Math.round(ribSpacing / g));
+      for (let j = sj0; j <= sj1; j += step) {
+        for (let i = si0; i <= si1; i += step) {
+          const k = j * grid.nx + i;
+          const top = sd.U[k];
+          if (top === NONE) continue;
+          const below = M[k] === NONE ? 0 : Math.max(0, M[k]);
+          if (top - below < pinL + 2.5) continue;
+          const x = grid.x0 + i * g, y = grid.y0 + j * g;
+          if (best && Math.abs(x - best.x) < 8 && Math.abs(top - best.u) < 8) continue;
+          if (Math.abs(x - gx) < cupR + 4 && y > gy - 4) continue;
+          spots.push([i, j]);
+        }
+      }
+      for (const [i, j] of spots.slice(0, 8)) {
+        const k = j * grid.nx + i;
+        const top = sd.U[k];
+        const x = grid.x0 + i * g, y = grid.y0 + j * g;
+        // Rib to the nearest edge of the cavity (8 directions).
+        let bestDir: [number, number] | null = null, bestLen = Infinity;
+        for (let a = 0; a < 8; a++) {
+          const dx = Math.cos((a * Math.PI) / 4), dy = Math.sin((a * Math.PI) / 4);
+          for (let d = 0; d < 200; d += g) {
+            const ii = Math.round(i + (dx * d) / g), jj = Math.round(j + (dy * d) / g);
+            if (ii < 0 || jj < 0 || ii >= grid.nx || jj >= grid.ny || sd.U[jj * grid.nx + ii] === NONE) {
+              if (d < bestLen) { bestLen = d; bestDir = [dx, dy]; }
+              break;
+            }
+          }
+        }
+        if (bestDir) {
+          const M2 = sd.name === 'A' ? MA : MB;
+          for (let d = 0; d <= bestLen; d += g / 2) {
+            for (const off of [-ribT / 2, 0, ribT / 2]) {
+              const px = x + bestDir[0] * d - bestDir[1] * off, py = y + bestDir[1] * d + bestDir[0] * off;
+              const ii = Math.round((px - grid.x0) / g), jj = Math.round((py - grid.y0) / g);
+              if (ii < 0 || jj < 0 || ii >= grid.nx || jj >= grid.ny) continue;
+              const kk = jj * grid.nx + ii;
+              if (sd.U[kk] === NONE) continue;
+              const floor = (M2[kk] === NONE ? 0 : Math.max(0, M2[kk])) + 2;
+              U[kk] = Math.max(Math.min(U[kk], sd.U[kk] - ribH), Math.min(sd.U[kk], floor));
+            }
+          }
+        }
+        const u0 = top - pinL;
+        pinSolids.push(Manifold.union([
+          Manifold.cylinder(pinL - 1.5 + 0.8, pinNeck, pinNeck, 16).translate([x, y, u0 + 1.5]),
+          Manifold.cylinder(1.5, pinHead, pinNeck, 24).translate([x, y, u0 + 1]),
+          Manifold.cylinder(1, pinHead, pinHead, 24).translate([x, y, u0]),
+        ]));
+      }
+    }
+
+    // Shell height field: dome, flange plate, perimeter wall and ribs to the back.
+    const SH = new Float32Array(N).fill(NONE);
+    for (let k = 0; k < N; k++) {
+      const x = grid.x0 + (k % grid.nx) * g, y = grid.y0 + Math.floor(k / grid.nx) * g;
+      if (x < rx0 - 1e-6 || x > rx1 + 1e-6 || y < ry0 - 1e-6 || y > ry1 + 1e-6) continue;
+      let v = Math.max(sd.S[k], F);
+      const edge = Math.min(x - rx0, rx1 - x, y - ry0, ry1 - y) < wallT;
+      const rib = Math.abs(((x - rx0) % ribSpacing) - ribSpacing / 2) < ribT / 2 || Math.abs(((y - ry0) % ribSpacing) - ribSpacing / 2) < ribT / 2;
+      if (edge || rib) v = back;
+      SH[k] = v;
+    }
+    const ri0 = Math.max(0, Math.floor((rx0 - grid.x0) / g)), ri1 = Math.min(grid.nx - 1, Math.ceil((rx1 - grid.x0) / g));
+    const rj0 = Math.max(0, Math.floor((ry0 - grid.y0) / g)), rj1 = Math.min(grid.ny - 1, Math.ceil((ry1 - grid.y0) / g));
+    const shellBody = fromMeshData(wasm, heightSlab(grid, SH, ri0, ri1, rj0, rj1, -0.5, -1));
+
+    // Cavity reaching below the plane (to cut the shell cleanly).
+    si0 = Math.max(0, si0 - 1); sj0 = Math.max(0, sj0 - 1);
+    si1 = Math.min(grid.nx - 1, si1 + 1); sj1 = Math.min(grid.ny - 1, sj1 + 1);
+    const cavitySub = fromMeshData(wasm, heightSlab(grid, U, si0, si1, sj0, sj1, -0.5, -1));
+    const cavity = cavitySub.trimByPlane([0, 0, 1], 0);
+
+    const adds: Manifold[] = [
+      column(gx, 0, gy, bossTop + 0.01, sprueR + 3),
+      column(gx, 0, bossTop, ry1, cupR + 3),
+    ];
     const holes: Manifold[] = [];
     const openings: { x: number; u: number; y: number }[] = [];
     if (best) {
-      const yOut = yTopOf(sd.S, best.x, best.u);
-      holes.push(alongY(best.x, best.u, best.y - 0.5, ry1 + 1, funnelHole));
-      if (yOut !== NONE) holes.push(alongY(best.x, best.u, yOut - Math.min(2, w * 0.6), yOut + 0.6, funnelHole, funnelR));
+      adds.push(column(best.x, best.u, best.y, ry1, funnelHole + 2.5));
+      adds.push(column(best.x, best.u, ry1 - 0.01, ry1 + funnelH, funnelHole + 2.5, funnelOut));
+      holes.push(alongY(best.x, best.u, best.y - 0.5, ry1 + 0.01, funnelHole));
+      holes.push(alongY(best.x, best.u, ry1, ry1 + funnelH + 0.1, funnelHole, funnelR));
       openings.push(best);
+      funnelXs.push(best.x);
     } else {
       warnings.push(`No room for the silicone funnel on side ${sd.name}. Raise the glove thickness.`);
     }
+    let shell = Manifold.union([shellBody, ...adds])
+      .trimByPlane([0, 0, 1], 0)
+      .trimByPlane([0, 0, -1], -back)
+      .subtract(cavitySub);
+    if (pinSolids.length) shell = shell.add(Manifold.union(pinSolids).intersect(cavitySub));
 
     // Shell vents: flood air out from the openings (it rises or moves
     // sideways); every region it cannot leave gets a vent at its top.
@@ -277,12 +370,12 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
     const cell = (i: number, j: number, k: number) => (k * nyg + j) * nxg + i;
     for (let j = 0; j < nyg; j++) {
       for (let i = 0; i < nxg; i++) {
-        const U = sd.U[j * nxg + i];
-        if (U === NONE) continue;
+        const top = U[j * nxg + i];
+        if (top === NONE) continue;
         const hits = columnHits[j * nxg + i];
         for (let k = 0; k < nkg; k++) {
           const u = k * g + g / 2;
-          if (u > U) break;
+          if (u > top) break;
           const z = h + sd.sign * u;
           let n = 0;
           for (const hz of hits) if (hz > z) n++;
@@ -316,17 +409,15 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
     let ventCount = 0;
     let blockedAir = 0;
     for (let round = 0; round < 8; round++) {
-      // Highest unreached fillable cell.
-      let top = -1, topJ = -1;
+      let topId = -1, topJ = -1;
       for (let id = 0; id < fillable.length; id++) {
         if (!fillable[id] || reached[id]) continue;
         const j = Math.floor(id / nxg) % nyg;
-        if (j > topJ) { topJ = j; top = id; }
+        if (j > topJ) { topJ = j; topId = id; }
       }
-      if (top < 0) break;
-      // Size of its pocket (cells connected to it, unreached).
-      const comp: number[] = [top];
-      const seen = new Set<number>([top]);
+      if (topId < 0) break;
+      const comp: number[] = [topId];
+      const seen = new Set<number>([topId]);
       for (let q = 0; q < comp.length && comp.length < 200000; q++) {
         const id = comp[q];
         const i = id % nxg, j = Math.floor(id / nxg) % nyg, k = Math.floor(id / (nxg * nyg));
@@ -336,13 +427,11 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
           if (fillable[n] && !reached[n] && !seen.has(n)) { seen.add(n); comp.push(n); }
         }
       }
-      const ti = top % nxg, tk = Math.floor(top / (nxg * nyg));
+      const ti = topId % nxg, tk = Math.floor(topId / (nxg * nyg));
       const x = grid.x0 + ti * g, u = tk * g + g / 2, y = grid.y0 + topJ * g;
-      // Mark the pocket as handled either way.
       for (const id of comp) reached[id] = 1;
       if (comp.length * g ** 3 < 2) continue;
-      // The vent must rise through the shell, not into the model.
-      const above = topJ + 1 < nyg ? sd.U[(topJ + 1) * nxg + ti] : NONE;
+      const above = topJ + 1 < nyg ? U[(topJ + 1) * nxg + ti] : NONE;
       if (above !== NONE && above >= u) {
         blockedAir += comp.length * g ** 3;
         continue;
@@ -352,50 +441,63 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
     }
     if (blockedAir > 5) warnings.push(`Side ${sd.name}: silicone may trap about ${blockedAir.toFixed(0)} mm³ of air under the model while pouring. Pour slowly and tilt the mold.`);
     if (holes.length) shell = shell.subtract(Manifold.union(holes));
-    return { sd, cavity, shell, maxS, ventCount };
+    return { sd, cavity, shell, back, ventCount, grips: pinSolids.length };
   });
 
-  // 6. Mold-frame parts. Step band: the parting-face border (not at the sprue
-  //    or vents), set back on insert A, raised on insert B.
+  // 6. Mold-frame parts.
   const slab = (cs: CrossSection, y0: number, y1: number) => cs.extrude(y1 - y0).rotate([90, 0, 0]).translate([0, y1, dz]);
-  const bandOut = Math.sqrt(Math.max(0, t * t - s * s)) - 0.8;
-  const b = Math.max(1, Math.min(3, bandOut - 2));
-  let band = section.offset(bandOut, 'Round', 2, 48).subtract(section.offset(bandOut - b, 'Round', 2, 48));
+  // Step: from 2.5 mm around the model out to the edge of the glove, the
+  // parting face is set back on insert A and raised on insert B, so glove A
+  // gets a deeper rim that seats in glove B. A single step, no groove.
+  const rows: CrossSection[] = [];
+  for (let j = 0; j < grid.ny; j++) {
+    let start = -1;
+    for (let i = 0; i <= grid.nx; i++) {
+      const k = j * grid.nx + i;
+      const inside = i < grid.nx && sides[0].U[k] !== NONE && sides[1].U[k] !== NONE;
+      if (inside && start < 0) start = i;
+      if (!inside && start >= 0) {
+        rows.push(CrossSection.square([(i - start) * g, g]).translate([grid.x0 + (start - 0.5) * g, grid.y0 + (j - 0.5) * g]));
+        start = -1;
+      }
+    }
+  }
+  const footprint = CrossSection.union(rows).offset(-g, 'Round', 2, 24);
+  const stepIn = 2.5;
+  let band = footprint.subtract(section.offset(stepIn, 'Round', 2, 48));
   const cut = (x: number, y: number, half: number) => CrossSection.square([2 * half, ry1 - y + 1]).translate([x - half, y]);
-  band = band.subtract(cut(gx, gy - b, cupR + b));
-  for (const v of inPlaneVents) band = band.subtract(cut(v[0], v[1] - b, vr + b));
-  const g2 = BOX.insertGroove;
-  const rect = CrossSection.union([
-    CrossSection.square([rx1 - rx0, ry1 - ry0]).translate([rx0, ry0]),
-    CrossSection.square([rx1 - rx0 - 4, g2 + 0.01]).translate([rx0 + 2, ry0 - g2]),
-  ]);
+  band = band.subtract(cut(gx, gy - 3, sprueR + 1.5));
+  for (const v of inPlaneVents) band = band.subtract(cut(v[0], v[1] - 2, vr + 1.5));
+  const rect = CrossSection.square([rx1 - rx0, ry1 - ry0]).translate([rx0, ry0]);
   const lipA = slab(band, -T / 2, -T / 2 + s);
-  const pinD = BOX.glovePinDia;
-  const pinPts: [number, number][] = [];
+  const raisedB = slab(band, T / 2, T / 2 + s);
+
+  // Bolt holes (M4) through the flanges and inserts, along the edges.
+  const boltD = BOX.glovePinDia;
+  const boltPts: [number, number][] = [];
   {
     const p = params.flangeWidth / 2;
     const xs = (a: number, z: number) => {
       const n = Math.max(1, Math.ceil((z - a) / 40));
       return Array.from({ length: n + 1 }, (_, i) => a + ((z - a) * i) / n);
     };
-    for (const x of xs(rx0 + p, rx1 - p)) { pinPts.push([x, ry0 + p]); pinPts.push([x, ry1 - p]); }
+    for (const x of xs(rx0 + p, rx1 - p)) { boltPts.push([x, ry0 + p]); boltPts.push([x, ry1 - p]); }
     const ys = xs(ry0 + p, ry1 - p);
-    for (const y of ys.slice(1, -1)) { pinPts.push([rx0 + p, y]); pinPts.push([rx1 - p, y]); }
+    for (const y of ys.slice(1, -1)) { boltPts.push([rx0 + p, y]); boltPts.push([rx1 - p, y]); }
   }
-  const pins = pinPts.filter(([x, y]) => {
-    if (y > gy && Math.abs(x - gx) < cupR + pinD + 4) return false;
-    return inPlaneVents.every((v) => !(y > v[1] && Math.abs(x - v[0]) < vr + pinD + 3));
+  const bolts = boltPts.filter(([x, y]) => {
+    if (y > gy && Math.abs(x - gx) < cupR + boltD + 5) return false;
+    if (funnelXs.some((fx) => y > ry1 - params.flangeWidth && Math.abs(x - fx) < funnelOut + boltD + 2)) return false;
+    return inPlaneVents.every((v) => !(y > v[1] && Math.abs(x - v[0]) < vr + boltD + 3));
   });
-  const pinLen = T + 2 * F + 4;
-  const pinHoles = pins.length
-    ? Manifold.union(pins.map(([x, y]) => Manifold.cylinder(pinLen + 4, pinD / 2 + c, pinD / 2 + c, 24, true).rotate([90, 0, 0]).translate([x, 0, y + dz])))
+  const backMax = Math.max(built[0].back, built[1].back);
+  const boltHoles = bolts.length
+    ? Manifold.union(bolts.map(([x, y]) => Manifold.cylinder(T + 2 * backMax + 10, boltD / 2 + c, boltD / 2 + c, 24, true).rotate([90, 0, 0]).translate([x, 0, y + dz])))
     : null;
   const minus = (m: Manifold, ...cuts: (Manifold | null)[]) => cuts.reduce<Manifold>((acc, k) => (k ? acc.subtract(k) : acc), m);
 
-  let insertA = slab(rect, -T / 2, 0).subtract(lipA);
-  let insertB = slab(rect, 0, T / 2).add(slab(band, T / 2, T / 2 + s));
-  insertA = minus(insertA, pinHoles);
-  insertB = minus(insertB, pinHoles);
+  const insertA = minus(slab(rect, -T / 2, 0).subtract(lipA), boltHoles);
+  const insertB = minus(slab(rect, 0, T / 2).add(raisedB), boltHoles);
   const partA = insertA.add(pieceA), partB = insertB.add(pieceB);
 
   const sideParts = built.map(({ sd, cavity, shell }) => {
@@ -403,36 +505,24 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
     let glove = cav.subtract(piece[sd.name]);
     if (sd.name === 'A') glove = glove.add(lipA);
     else glove = glove.subtract(insertB);
-    const sh = minus(localToMold(shell, sd.name).subtract(piece[sd.name]), pinHoles);
-    return { glove, shell: sh };
+    let sh = localToMold(shell, sd.name).subtract(piece[sd.name]);
+    if (sd.name === 'B') sh = sh.subtract(raisedB);
+    sh = minus(sh, boltHoles);
+    return { glove: glove.subtract(sh), shell: sh };
   });
   const [{ glove: gloveA, shell: shellA }, { glove: gloveB, shell: shellB }] = sideParts;
 
-  // 7. Base plate with the groove for the inserts' bottom tab.
-  const yNeg = T / 2 + built[0].maxS + 4, yPos = T / 2 + built[1].maxS + 4;
-  const plateT = BOX.plateThickness;
-  const groove = Manifold.cube([rx1 - rx0 - 4 + 2 * c, T + 2 * c, g2 + c + 0.01]).translate([rx0 + 2 - c, -T / 2 - c, -(g2 + c)]);
-  const plate = Manifold.cube([rx1 - rx0 + 8, yNeg + yPos, plateT]).translate([rx0 - 4, -yNeg, -plateT]).subtract(groove);
-  const pin = Manifold.cylinder(pinLen, pinD / 2, pinD / 2, 24);
-
-  // 8. Volumes and checks.
+  // 7. Volumes and checks.
   const gloveVolA = gloveA.volume(), gloveVolB = gloveB.volume();
   const siliconeVolume = gloveVolA + gloveVolB;
   const collisions: MoldReport['collisions'] = [];
-  // Only the zones where parts meet: around the insert plane and the base plate.
-  // (Glove and shell share one surface by construction.)
   const nearInsert = (m: Manifold) => m.trimByPlane([0, 1, 0], -T / 2 - s - 1).trimByPlane([0, -1, 0], -(T / 2 + s + 1));
-  const nearPlate = (m: Manifold) => m.trimByPlane([0, 0, -1], -1);
   const pairs: [string, Manifold, string, Manifold][] = [
     ['insert A', nearInsert(partA), 'insert B', nearInsert(partB)],
     ['shell A', nearInsert(shellA), 'insert A', nearInsert(partA)],
     ['shell B', nearInsert(shellB), 'insert B', nearInsert(partB)],
     ['shell A', nearInsert(shellA), 'insert B', nearInsert(partB)],
     ['shell B', nearInsert(shellB), 'insert A', nearInsert(partA)],
-    ['base plate', plate, 'insert A', nearPlate(partA)],
-    ['base plate', plate, 'insert B', nearPlate(partB)],
-    ['base plate', plate, 'shell A', nearPlate(shellA)],
-    ['base plate', plate, 'shell B', nearPlate(shellB)],
   ];
   for (const [na, a, nb, bm] of pairs) {
     const v = a.intersect(bm).volume();
@@ -440,11 +530,10 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
   }
   if (collisions.length) warnings.push(`Some parts overlap (${collisions.map((x) => `${x.a} / ${x.b}`).join(', ')}). Please report this model.`);
   if (t < 4) warnings.push('A glove thinner than 4 mm tears easily.');
-  if (pins.length < 4) warnings.push('Few alignment pins fit on the flanges. Raise "Flange width".');
+  if (bolts.length < 4) warnings.push('Few bolt holes fit on the flanges. Raise "Flange width".');
 
-  // 9. Scene and files.
+  // 8. Scene and files.
   const scene: SceneItem[] = [
-    { id: 'plate', role: 'plate', mesh: toMeshData(plate), explode: [0, 0, -1] },
     { id: 'insertA', role: 'insert', mesh: toMeshData(insertA), explode: [0, 0, 0] },
     { id: 'insertB', role: 'insert', mesh: toMeshData(insertB), explode: [0, 0, 0] },
     { id: 'masterA', role: 'master', mesh: toMeshData(masterA), explode: [0, 0, 0] },
@@ -457,14 +546,12 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
     { id: 'siliconeB', role: 'silicone', mesh: toMeshData(gloveB), explode: [0, 0.6, 0] },
   ];
   const files: PrintFile[] = [
-    { id: 'plate', name: 'Base plate', file: 'base-plate.stl', count: 1, mesh: toPrintBed(toMeshData(plate)), volume: plate.volume() },
-    { id: 'insertA', name: 'Insert A (model half, set-back border)', file: 'insert-A.stl', count: 1, mesh: toPrintBed(toMeshData(partA.rotate([-90, 0, 0]))), volume: partA.volume() },
-    { id: 'insertB', name: 'Insert B (model half, raised border)', file: 'insert-B.stl', count: 1, mesh: toPrintBed(toMeshData(partB.rotate([90, 0, 0]))), volume: partB.volume() },
-    // Shells print with the flat flange face on the bed.
-    { id: 'shellA', name: 'Shell A', file: 'shell-A.stl', count: 1, mesh: toPrintBed(toMeshData(shellA.rotate([-90, 0, 0]))), volume: shellA.volume() },
-    { id: 'shellB', name: 'Shell B', file: 'shell-B.stl', count: 1, mesh: toPrintBed(toMeshData(shellB.rotate([90, 0, 0]))), volume: shellB.volume() },
+    { id: 'insertA', name: 'Insert A (model half, set-back rim)', file: 'insert-A.stl', count: 1, mesh: toPrintBed(toMeshData(partA.rotate([-90, 0, 0]))), volume: partA.volume() },
+    { id: 'insertB', name: 'Insert B (model half, raised rim)', file: 'insert-B.stl', count: 1, mesh: toPrintBed(toMeshData(partB.rotate([90, 0, 0]))), volume: partB.volume() },
+    // Shells print on their flat ribbed back, cavity facing up.
+    { id: 'shellA', name: 'Shell A', file: 'shell-A.stl', count: 1, mesh: toPrintBed(toMeshData(shellA.rotate([90, 0, 0]))), volume: shellA.volume() },
+    { id: 'shellB', name: 'Shell B', file: 'shell-B.stl', count: 1, mesh: toPrintBed(toMeshData(shellB.rotate([-90, 0, 0]))), volume: shellB.volume() },
   ];
-  if (pins.length) files.push({ id: 'pin', name: 'Alignment pin', file: 'pin.stl', count: pins.length, mesh: toPrintBed(toMeshData(pin)), volume: pin.volume() });
 
   const moldPt = (p: Vec3): Vec3 => [p[0], -(p[2] - h) + (p[2] >= h ? -T / 2 : T / 2), p[1] + dz];
   const vents: Vent[] = ventPts.map((p) => {
@@ -475,6 +562,7 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
   const siliconeGrams = (siliconeVolume / 1000) * params.siliconeDensity;
   const plasticGrams = (plasticVolume / 1000) * params.plasticDensity;
   const height = ry1 - ry0;
+  const depth = T + built[0].back + built[1].back;
   const report: MoldReport = {
     style: 'glove',
     mode: 'sprue',
@@ -486,9 +574,9 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
     partingHeight: h,
     fillHeight: height,
     fillHeights: [height],
-    step: { depth: s, width: b },
+    step: { depth: s, width: Math.max(0, t - stepIn) },
     wallHeight: height,
-    sceneSize: [rx1 - rx0 + 40, yNeg + yPos + 40, height + 10],
+    sceneSize: [rx1 - rx0 + 30, depth + 40, height + funnelH + 10],
     siliconeVolume,
     siliconeGrams,
     siliconeCost: (siliconeGrams / 1000) * params.siliconePrice,
@@ -503,8 +591,9 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
       { name: 'Glove A', volume: gloveVolA },
       { name: 'Glove B', volume: gloveVolB },
     ],
-    pins: pins.length,
+    pins: bolts.length,
     shellVents: built.map((x) => x.ventCount),
+    grips: built.map((x) => x.grips),
   };
   return { scene, files, report };
 }

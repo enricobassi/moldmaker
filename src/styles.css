@@ -83,3 +83,6 @@ ul.files li { display: flex; justify-content: space-between; align-items: center
 .option { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; text-align: left; padding: 8px 10px; }
 .option > .muted { grid-column: 1 / -1; }
 .option.selected { border-color: #4f8fd6; background: rgba(79, 143, 214, 0.15); }
+
+.split-adjust { margin-top: 8px; }
+.split-adjust input[type='number'] { width: 64px; }

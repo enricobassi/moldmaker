@@ -75,3 +75,14 @@ describe('applying a split', () => {
     expect(best.partingHeight).toBeCloseTo(5, 1);
   });
 });
+
+describe('split analysis', () => {
+  it('reports undercuts of a given split', async () => {
+    const { analyzeSplit } = await import('../src/geometry/parting');
+    const m = mesh(({ Manifold }) => Manifold.sphere(20, 48).translate([0, 0, 20]));
+    expect(analyzeSplit(m, [0, 0, 1], 20).pct).toBeLessThan(0.5);
+    const low = analyzeSplit(m, [0, 0, 1], 8);
+    expect(low.pct).toBeGreaterThan(5);
+    expect(low.triangles.length).toBeGreaterThan(0);
+  });
+});

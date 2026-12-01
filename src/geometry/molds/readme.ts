@@ -173,6 +173,7 @@ export function gloveReadme(opts: {
   const add = (...l: string[]) => lines.push(...l);
   const step = r.step ?? { depth: 0, width: 0 };
   const [pa, pb] = r.pours ?? [];
+  const grips = (r.grips ?? [0, 0]).some((n) => n > 0);
   let n = 1;
   const s = (t: string) => add(`  ${n++}. ${t}`);
 
@@ -181,13 +182,14 @@ export function gloveReadme(opts: {
     `Made with MoldMaker ${appVersion} (free and open source).`,
     '',
     'HOW IT WORKS',
-    `  The model is split in two at the parting line. Each half is printed lying flat on a thin plate`,
+    '  The model is split in two at the parting line. Each half is printed lying flat on a thin plate',
     '  (insert A and insert B) with half of the pour channel. Glued back to back, the inserts make a',
-    '  divider. Two rigid shell halves clamp the divider between their flanges. The gap between each',
-    `  shell half and the model is a silicone glove about ${mm(params.gloveThickness)} thick; you pour both at once.`,
-    '  The glove uses much less silicone than a box mold, and the shell keeps it in shape when casting.',
-    `  A ${mm(step.depth)} step around the parting faces (open at the pour channel) makes the glove halves`,
-    '  line up by themselves and only go together one way.',
+    '  divider. Two rigid ribbed shell halves are bolted together with the divider between their flanges.',
+    `  The gap between each shell half and the model is a silicone glove about ${mm(params.gloveThickness)} thick; you pour`,
+    '  both halves at once through the funnels at the top. The glove uses much less silicone than a box',
+    '  mold, and the shell keeps it in shape when casting.',
+    `  A ${mm(step.depth)} step runs around the model on the parting faces, so the glove halves line up by themselves.`,
+    ...(grips ? ['  Small T-pins inside each shell are moulded into the glove, so each glove half snaps into its shell', '  and stays in place while you cast.'] : []),
     '',
     'WHAT IS IN THIS ZIP',
     ...files.map((f) => `  ${f.file.padEnd(16)} ${f.name}${f.count > 1 ? `  (print ${f.count})` : ''}`),
@@ -197,34 +199,33 @@ export function gloveReadme(opts: {
     `  Silicone: about ${ml(r.siliconeVolume)} (${r.siliconeGrams.toFixed(0)} g) in total: glove A ${ml(pa?.volume ?? 0)}, glove B ${ml(pb?.volume ?? 0)}.`,
     '  Mix 10 % extra.',
     `  Plastic:  about ${r.plasticGrams.toFixed(0)} g of PLA or PETG.`,
-    `  Also: glue, mold release for the shell, ${r.pins ?? 0} M4 bolts with nuts or strong clamps / rubber bands.`,
+    `  Also: glue, mold release for the inserts, ${r.pins ?? 0} M4 bolts with nuts and washers (length: through both shells).`,
     '',
     'PRINT SETTINGS',
-    '  0.2 mm layers, 3 perimeters, 20 % infill.',
-    '  Inserts: flat side down, model half on top. Shells: flat flange face down; the dome inside needs',
-    '  supports (touching the build plate only) where your slicer shows overhangs. Pins: standing up.',
+    '  0.2 mm layers, 3 perimeters, 20 % infill, no supports.',
+    '  Inserts: flat side down, model half on top. Shells: on their flat ribbed back, cavity facing up.',
     '  Sand or prime the model halves for a smoother cast: the silicone copies every print line.',
-    `  Parts fit with ${params.clearance} mm clearance. If pins are too tight, raise "Fit clearance".`,
+    `  Parts fit with ${params.clearance} mm clearance.`,
     '',
     'MAKING THE GLOVE',
   );
-  s('Glue insert A and insert B together back to back, edges flush, so the pin holes line up.');
-  s('Brush mold release on the inside of both shell halves (silicone must not stick to the shell).');
-  s('Put the inserts between shell A and shell B, push the pins through all the holes and clamp the flanges (bolts or clamps). Seal the outside seams with hot glue or plasticine.');
-  s('Stand the assembly in the groove of the base plate, pour cup at the top.');
+  s('Glue insert A and insert B together back to back, edges flush, so the bolt holes line up.');
+  s('Brush mold release on the inserts and model halves (not inside the shells: the glove should stick to its shell).');
+  s('Put the inserts between shell A and shell B and bolt the flanges together. Seal the outside seams with hot glue or plasticine.');
+  s('Stand the mold on the table, funnels at the top.');
   s(`Mix ${ml(r.siliconeVolume * 1.1)} of silicone. Pour slowly into the funnel of shell A until silicone shows in its vent hole${(r.shellVents?.[0] ?? 0) === 1 ? '' : 's'} and the funnel stays full; then do the same on shell B.`);
-  s('Let it cure fully. Take out the pins, pull the shell halves off, and peel the two glove halves off the inserts.');
+  s('Let it cure fully. Unbolt, pull the shells apart (each glove half stays in its shell) and take out the inserts.');
+  s('Cut off the silicone in the funnels and vents.');
   add('', 'CASTING');
-  s('Put each glove half back into its shell half (they only fit one way).');
-  s('Close the shells, gloves facing: the lip on glove A goes into the recess in glove B. Push the pins in and clamp.');
+  s('Close the shells with the glove halves facing each other: the rim of glove A seats in glove B. Bolt them together.');
   s('Stand the mold with the pour cup at the top.');
   s(`Pour the resin into the cup.${r.vents.length ? ` Keep pouring until resin shows in the ${r.vents.length} small vent hole${r.vents.length > 1 ? 's' : ''}.` : ''}`);
-  s('After curing, open the shell, peel the gloves off the cast, and snip off the sprue and vents.');
+  s('After curing, unbolt, open the shells and take out the cast. Snip off the sprue and vents.');
   if (r.warnings.length) add('', 'WARNINGS', ...r.warnings.map((w) => `  - ${w}`));
   add(
     '',
     'MOLD SIZE',
-    `  Shell: ${mm(r.innerSize[0])} x ${mm(r.innerSize[1])}, ${r.pins ?? 0} alignment pins.`,
+    `  Shell: ${mm(r.innerSize[0])} x ${mm(r.innerSize[1])}, ${r.pins ?? 0} bolt holes.`,
     `  Parting line ${mm(r.partingHeight ?? 0)} above the bottom of the model (as placed in step 2).`,
     `  Glove ${mm(params.gloveThickness)} thick, shell wall ${mm(params.wall)}.`,
     '',

@@ -70,8 +70,8 @@ export function MoldPanel({ view, setView }: { view: ViewOptions; setView: (v: V
       {glove ? (
         <p className="muted small">
           The model is split at the parting line and printed on two inserts, as in the two-part box mold. The silicone
-          forms a glove of even thickness around it, held by a rigid shell in two halves that clamp the inserts
-          between their flanges. Both glove halves are poured at once.
+          forms a glove of even thickness around it, held by a rigid ribbed shell in two halves that are bolted
+          together with the inserts between their flanges. Both glove halves are poured at once.
         </p>
       ) : (
         <>
@@ -154,6 +154,9 @@ export function MoldPanel({ view, setView }: { view: ViewOptions; setView: (v: V
           <>
             <NumberRow label="Flange width" value={m.flangeWidth} min={6} max={25} onChange={(flangeWidth) => set({ flangeWidth })} />
             <NumberRow label="Silicone funnel Ø" value={m.funnelDia} min={8} max={30} onChange={(funnelDia) => set({ funnelDia })} />
+            <label className="check" title="T-pins inside the shells that the silicone snaps over, so the glove stays seated when casting">
+              <input type="checkbox" checked={m.gloveGrip} onChange={(e) => set({ gloveGrip: e.target.checked })} /> Grip pins in the shells
+            </label>
           </>
         ) : (
           <SelectRow label="Fasteners" value={m.fastener} options={[['clips', 'Printed clips'], ['none', 'None (tape)']]} onChange={(fastener) => set({ fastener })} />
@@ -201,7 +204,8 @@ export function MoldSummary() {
               {r.style === 'glove' ? (
                 <>
                   <tr><td>Glove A / B</td><td>{r.pours!.map((x) => (x.volume / 1000).toFixed(0)).join(' / ')} ml, poured at once</td></tr>
-                  <tr><td>Shell size</td><td>{r.innerSize[0].toFixed(0)} × {r.innerSize[1].toFixed(0)} mm · {r.pins} pins</td></tr>
+                  <tr><td>Shell size</td><td>{r.innerSize[0].toFixed(0)} × {r.innerSize[1].toFixed(0)} mm · {r.pins} M4 bolts</td></tr>
+                  {r.grips && <tr><td>Glove grip pins</td><td>A {r.grips[0]} · B {r.grips[1]}</td></tr>}
                   <tr><td>Parting line</td><td>{r.partingHeight!.toFixed(1)} mm up · step {r.step!.depth} mm</td></tr>
                   <tr><td>Silicone vents</td><td>A {r.shellVents![0]} · B {r.shellVents![1]} (plus the funnels)</td></tr>
                 </>

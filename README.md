@@ -12,8 +12,10 @@ Everything runs in your browser. Your files never leave your computer.
 > In step 2, "Find the best split" searches pull directions and parting heights for the fewest
 > undercuts, turns the model so the parting plane is horizontal and shows any remaining undercuts in red.
 > **Glove + shell** (M3, first version): the same split model on inserts, wrapped in a silicone glove of even
-> thickness inside a contoured two-part printed shell with flanges, alignment pins, silicone funnels and vents;
-> both glove halves are poured at once.
+> thickness inside a two-part ribbed shell (prints on its flat back without supports), bolted through the
+> flanges, with conical silicone funnels, vents, a step around the parting faces and T-pins that hold the
+> glove in its shell; both glove halves are poured at once. In step 2 you can turn the model about the parting
+> plane and move the plane, with a live undercut map.
 > A one-piece (cut open) mold is also available. Includes an air-trap check, pins, tongue and groove,
 > clips, silicone and plastic estimates, and a ZIP with STL files and step-by-step instructions.
 > See [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) for the roadmap.

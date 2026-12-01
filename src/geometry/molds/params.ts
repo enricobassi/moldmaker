@@ -8,6 +8,8 @@ export interface BoxMoldParams {
   flangeWidth: number;
   /** Glove: silicone pour funnel diameter (top). */
   funnelDia: number;
+  /** Glove: T-pins inside the shells that the silicone snaps over. */
+  gloveGrip: boolean;
   /**
    * two-part: the model is split at a horizontal parting plane; each half is
    * printed standing on its own flat parting plate with half of the runner and
@@ -46,6 +48,7 @@ export const DEFAULT_BOX_PARAMS: BoxMoldParams = {
   gloveThickness: 6,
   flangeWidth: 10,
   funnelDia: 15,
+  gloveGrip: true,
   style: 'two-part',
   partingHeight: null,
   shape: 'box',

@@ -18,6 +18,8 @@ beforeAll(async () => {
   );
   results.set('sphere', buildBoxMold(wasm, toMeshData(sphere), GLOVE));
   results.set('mushroom', buildBoxMold(wasm, toMeshData(mushroom), GLOVE));
+  // Without grip pins, to check that the shells themselves slide off.
+  results.set('sphere-nogrip', buildBoxMold(wasm, toMeshData(sphere), { ...GLOVE, gloveGrip: false }));
 }, 120000);
 
 const part = (r: MoldResult, id: string): Manifold => fromMeshData(wasm, r.scene.find((s) => s.id === id)!.mesh);
@@ -27,7 +29,7 @@ describe('glove + shell mold', () => {
     for (const [name, r] of results) {
       expect(r.report.style, name).toBe('glove');
       expect(r.report.collisions, name).toEqual([]);
-      expect(r.files.map((f) => f.file), name).toEqual(['base-plate.stl', 'insert-A.stl', 'insert-B.stl', 'shell-A.stl', 'shell-B.stl', 'pin.stl']);
+      expect(r.files.map((f) => f.file), name).toEqual(['insert-A.stl', 'insert-B.stl', 'shell-A.stl', 'shell-B.stl']);
       for (const f of r.files) expect(fromMeshData(wasm, f.mesh).status(), `${name} ${f.file}`).toBe('NoError');
       expect(r.report.pins, name).toBeGreaterThanOrEqual(4);
     }
@@ -45,10 +47,10 @@ describe('glove + shell mold', () => {
     expect(r.report.airPockets).toEqual([]);
   });
 
-  it('each shell half slides straight off its glove half', () => {
+  it('each shell half slides straight off its glove half (without grip pins)', () => {
     // The meshed glove surface has sub-millimetre ripples on its steep edges:
     // allow a squeeze of 0.2 % of the glove volume, which silicone takes easily.
-    for (const [name, r] of results) {
+    for (const [name, r] of [['sphere-nogrip', results.get('sphere-nogrip')!]] as const) {
       const shellA = part(r, 'shellA'), shellB = part(r, 'shellB');
       const gloveA = part(r, 'siliconeA'), gloveB = part(r, 'siliconeB');
       for (const d of [0.5, 2, 6, 15]) {
@@ -56,6 +58,20 @@ describe('glove + shell mold', () => {
         expect(shellB.translate([0, d, 0]).intersect(gloveB).volume(), `${name} B ${d}`).toBeLessThan(0.002 * gloveB.volume());
       }
     }
+  });
+
+  it('grip pins lock each glove half into its shell', () => {
+    const r = results.get('sphere')!;
+    expect(r.report.grips!.every((n) => n > 0)).toBe(true);
+    const shellA = part(r, 'shellA'), gloveA = part(r, 'siliconeA');
+    expect(shellA.intersect(gloveA).volume()).toBeLessThan(1);
+    // Pulled off without the glove, the pin heads catch the silicone.
+    expect(shellA.translate([0, -2, 0]).intersect(gloveA).volume()).toBeGreaterThan(5);
+  });
+
+  it('shells have a flat back and stand on the table', () => {
+    const r = results.get('sphere')!;
+    for (const id of ['shellA', 'shellB', 'insertA', 'insertB']) expect(part(r, id).boundingBox().min[2], id).toBeCloseTo(0, 3);
   });
 
   it('the glove halves interlock with the step', () => {
@@ -74,6 +90,6 @@ describe('glove + shell mold', () => {
     expect(readme).toMatch(/glove A/);
     const out = unzipSync(buildZip(r.files, readme, {}));
     expect(Object.keys(out)).toContain('shell-A.stl');
-    expect(Object.keys(out)).toContain('pin.stl');
+    expect(Object.keys(out)).not.toContain('base-plate.stl');
   });
 });

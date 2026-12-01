@@ -6,7 +6,7 @@ import { buildMessages, type HealthReport } from '../geometry/health';
 import type { MeshData } from '../geometry/types';
 import { buildBoxMold, type MoldResult } from '../geometry/molds/box';
 import type { BoxMoldParams } from '../geometry/molds/params';
-import { findPartingPlanes, type PartingCandidate } from '../geometry/parting';
+import { findPartingPlanes, analyzeSplit, type PartingCandidate } from '../geometry/parting';
 
 function bboxSize(p: Float32Array): [number, number, number] {
   const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
@@ -81,6 +81,12 @@ const moldApi = {
       buffers.add(m.indices.buffer as ArrayBuffer);
     }
     return Comlink.transfer({ result, ms: performance.now() - t0 }, [...buffers]);
+  },
+
+  /** Undercuts of a horizontal split at height h (placed coordinates). */
+  async splitAnalysis(master: MeshData, h: number, tolerance: number): Promise<{ triangles: Uint32Array; pct: number }> {
+    const r = analyzeSplit(master, [0, 0, 1], h, tolerance);
+    return Comlink.transfer(r, [r.triangles.buffer as ArrayBuffer]);
   },
 
   /** Parting planes with the fewest undercuts, for a master in placed coordinates. */

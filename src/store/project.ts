@@ -10,7 +10,7 @@ import { DEFAULT_BOX_PARAMS, type BoxMoldParams } from '../geometry/molds/params
 import type { MoldResult } from '../geometry/molds/box';
 import { geometry } from '../worker/client';
 import { loadProject, saveProject, clearProject } from './persist';
-import type * as THREE from 'three';
+import * as THREE from 'three';
 
 export type Step = 'import' | 'orient' | 'mold' | 'download';
 export type MoldStatus = 'idle' | 'building' | 'ready' | 'error';
@@ -30,6 +30,14 @@ export interface PartingSearch {
   applied: number | null;
   appliedRotation: Quat | null;
   ms: number | null;
+}
+
+/** Live undercut map of the current split (orientation + plane height). */
+export interface SplitView {
+  rotation: Quat;
+  height: number;
+  triangles: Uint32Array;
+  pct: number;
 }
 
 const IDLE_PARTING: PartingSearch = { status: 'idle', error: null, tolerance: 1, candidates: [], searchRotation: null, applied: null, appliedRotation: null, ms: null };
@@ -56,6 +64,7 @@ export interface ProjectState {
   moldError: string | null;
   moldMs: number | null;
   parting: PartingSearch;
+  splitView: SplitView | null;
 
   loadFile: (file: File) => Promise<void>;
   loadBuffer: (buffer: ArrayBuffer, fileName: string) => Promise<void>;
@@ -74,6 +83,10 @@ export interface ProjectState {
   findParting: () => Promise<void>;
   applyParting: (index: number) => void;
   setPartingTolerance: (mm: number) => void;
+  /** Turn the model about a world axis through the parting plane, keeping the plane where it is. */
+  rotateSplit: (axis: 'x' | 'y' | 'z', degrees: number) => void;
+  setPartingHeight: (mm: number | null) => void;
+  updateSplitView: () => Promise<void>;
 }
 
 const initial = {
@@ -95,6 +108,7 @@ const initial = {
   moldError: null as string | null,
   moldMs: null as number | null,
   parting: IDLE_PARTING,
+  splitView: null as SplitView | null,
 };
 
 let moldRequest = 0;
@@ -186,6 +200,36 @@ export const useProject = create<ProjectState>((set, get) => ({
       parting: { ...parting, applied: index, appliedRotation: rotation },
     });
   },
+  rotateSplit(axis, degrees) {
+    const s = get();
+    if (!s.mesh) return;
+    const scale = UNIT_SCALE[s.units] * s.scale;
+    const before = computePlacement(s.mesh, s.rotation, scale);
+    const h = s.moldParams.partingHeight ?? before.size[2] / 2;
+    // The point of the model on the plane (above the centre) stays on the plane.
+    const pivot = new THREE.Vector3(0, 0, h).applyMatrix4(before.matrix.clone().invert());
+    const rotation = rotateAbout(s.rotation, axis, degrees);
+    const after = computePlacement(s.mesh, rotation, scale);
+    const z = pivot.applyMatrix4(after.matrix).z;
+    const height = Math.min(after.size[2] - 0.5, Math.max(0.5, z));
+    set({ rotation, moldParams: { ...s.moldParams, partingHeight: Math.round(height * 100) / 100 } });
+  },
+  setPartingHeight: (mm) => set({ moldParams: { ...get().moldParams, partingHeight: mm === null ? null : Math.round(Math.max(0.5, mm) * 100) / 100 } }),
+  async updateSplitView() {
+    const s = get();
+    const h = s.moldParams.partingHeight;
+    if (!s.mesh || h === null) {
+      if (s.splitView) set({ splitView: null });
+      return;
+    }
+    const rotation = s.rotation;
+    const placement = computePlacement(s.mesh, rotation, UNIT_SCALE[s.units] * s.scale);
+    const placed = transformMesh(s.mesh, placement.matrix);
+    const { triangles, pct } = await geometry().splitAnalysis(placed, h, s.parting.tolerance);
+    const now = get();
+    if (now.rotation !== rotation || now.moldParams.partingHeight !== h) return; // stale
+    set({ splitView: { rotation, height: h, triangles, pct } });
+  },
   setPartingTolerance: (mm) => set({ parting: { ...get().parting, tolerance: Math.min(5, Math.max(0, mm)) } }),
   setUnits: (units) => set({ units, unitSuggestion: null, parting: IDLE_PARTING }),
   setScale: (scale) => set({ scale: Math.min(100, Math.max(0.01, scale)), parting: { ...get().parting, candidates: [], status: 'idle', applied: null, appliedRotation: null } }),
@@ -261,4 +305,15 @@ useProject.subscribe((s, prev) => {
   if (!changed) return;
   clearTimeout(moldTimer);
   moldTimer = setTimeout(() => void useProject.getState().buildMold(), s.mold ? 300 : 0);
+});
+
+/** Recompute the undercut map of the split on the orient step (debounced). */
+let splitTimer: ReturnType<typeof setTimeout> | undefined;
+useProject.subscribe((s, prev) => {
+  if (s.step !== 'orient' || !s.mesh) return;
+  const changed = s.step !== prev.step || s.rotation !== prev.rotation || s.moldParams.partingHeight !== prev.moldParams.partingHeight ||
+    s.scale !== prev.scale || s.units !== prev.units || s.mesh !== prev.mesh || s.parting.tolerance !== prev.parting.tolerance;
+  if (!changed) return;
+  clearTimeout(splitTimer);
+  splitTimer = setTimeout(() => void useProject.getState().updateSplitView(), 250);
 });
