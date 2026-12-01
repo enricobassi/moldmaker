@@ -94,7 +94,7 @@ export function OrientPanel({ placement }: { placement: Placement | null }) {
 
       <div className="nav">
         <button onClick={() => p.setStep('import')}>← Back</button>
-        <button className="primary" disabled title="Mold types arrive in M2">Next: choose mold →</button>
+        <button className="primary" onClick={() => p.setStep('mold')}>Next: choose mold →</button>
       </div>
     </section>
   );

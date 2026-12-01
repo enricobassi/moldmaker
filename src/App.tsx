@@ -5,6 +5,8 @@ import { computePlacement } from './geometry/placement';
 import { UNIT_SCALE } from './geometry/units';
 import { ImportPanel } from './ui/ImportPanel';
 import { OrientPanel } from './ui/OrientPanel';
+import { MoldPanel, type ViewOptions } from './ui/MoldPanel';
+import { DownloadPanel } from './ui/DownloadPanel';
 
 const STEPS = [
   { id: 'import', label: 'Load' },
@@ -16,6 +18,7 @@ const STEPS = [
 export function App() {
   const p = useProject();
   const [dragging, setDragging] = useState(false);
+  const [view, setView] = useState<ViewOptions>({ explode: 0, showSilicone: false, showWalls: true });
 
   useEffect(() => {
     void useProject.getState().restore();
@@ -56,6 +59,14 @@ export function App() {
     [p.mesh, p.rotation, p.units, p.scale],
   );
 
+  const onMoldStep = p.step === 'mold' || p.step === 'download';
+  const mold = onMoldStep ? p.mold : null;
+  const fitSize = useMemo<[number, number, number] | null>(() => {
+    if (!mold) return null;
+    return mold.report.sceneSize;
+  }, [mold]);
+  const fitKey = mold ? `mold-${mold.report.style}-${mold.report.shape}-${p.fileName}` : `${p.fileName}-${p.units}-${p.rotation.join(',')}`;
+
   const stepIndex = STEPS.findIndex((s) => s.id === p.step);
 
   return (
@@ -74,18 +85,24 @@ export function App() {
         </ol>
         {p.step === 'import' && <ImportPanel />}
         {p.step === 'orient' && <OrientPanel placement={placement} />}
+        {p.step === 'mold' && <MoldPanel view={view} setView={setView} />}
+        {p.step === 'download' && <DownloadPanel />}
         <p className="muted small footer">Free and open source. Your files never leave your browser.</p>
       </aside>
       <main className="view">
         <Viewer
           mesh={p.mesh}
           placement={placement}
-          fitKey={`${p.fileName}-${p.units}-${p.rotation.join(',')}`}
+          fitKey={fitKey}
+          mold={mold}
+          moldView={view}
+          fitSize={fitSize}
           layFlatMode={p.layFlatMode}
           onLayFlat={p.layFlatOn}
         />
         {!p.mesh && <div className="empty">Load a model to start</div>}
-        {p.layFlatMode && <div className="hint">Click the face that should sit on the base plate · Esc to cancel</div>}
+        {onMoldStep && p.moldStatus === 'building' && <div className="hint">Building the mold…</div>}
+        {p.layFlatMode && <div className="hint">Click the face that goes on the plate · orange = rests flat, red = model would stick out below · Esc to cancel</div>}
       </main>
       {dragging && <div className="drop-overlay">Drop your STL, OBJ or 3MF file</div>}
     </div>

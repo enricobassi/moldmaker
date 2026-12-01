@@ -3,12 +3,16 @@ import type { MeshData } from '../geometry/types';
 import type { HealthReport } from '../geometry/health';
 import { parseModel } from '../geometry/io/load';
 import { suggestUnits, type Units } from '../geometry/units';
-import { IDENTITY_QUAT, layFlat, rotateAbout, type Quat } from '../geometry/placement';
+import { IDENTITY_QUAT, layFlat, rotateAbout, computePlacement, transformMesh, type Quat } from '../geometry/placement';
+import { UNIT_SCALE } from '../geometry/units';
+import { DEFAULT_BOX_PARAMS, type BoxMoldParams } from '../geometry/molds/params';
+import type { MoldResult } from '../geometry/molds/box';
 import { geometry } from '../worker/client';
 import { loadProject, saveProject, clearProject } from './persist';
 import type * as THREE from 'three';
 
-export type Step = 'import' | 'orient';
+export type Step = 'import' | 'orient' | 'mold' | 'download';
+export type MoldStatus = 'idle' | 'building' | 'ready' | 'error';
 export type Status = 'idle' | 'loading' | 'repairing' | 'ready' | 'error';
 
 export const MAX_FILE_MB = 150;
@@ -29,6 +33,11 @@ export interface ProjectState {
   /** Extra uniform scale on top of units (1 = actual size). */
   scale: number;
   layFlatMode: boolean;
+  moldParams: BoxMoldParams;
+  mold: MoldResult | null;
+  moldStatus: MoldStatus;
+  moldError: string | null;
+  moldMs: number | null;
 
   loadFile: (file: File) => Promise<void>;
   loadBuffer: (buffer: ArrayBuffer, fileName: string) => Promise<void>;
@@ -41,6 +50,9 @@ export interface ProjectState {
   resetOrientation: () => void;
   reset: () => void;
   restore: () => Promise<void>;
+  setMoldParams: (patch: Partial<BoxMoldParams>) => void;
+  resetMoldParams: () => void;
+  buildMold: () => Promise<void>;
 }
 
 const initial = {
@@ -56,7 +68,14 @@ const initial = {
   rotation: IDENTITY_QUAT,
   scale: 1,
   layFlatMode: false,
+  moldParams: DEFAULT_BOX_PARAMS,
+  mold: null as MoldResult | null,
+  moldStatus: 'idle' as MoldStatus,
+  moldError: null as string | null,
+  moldMs: null as number | null,
 };
+
+let moldRequest = 0;
 
 export const useProject = create<ProjectState>((set, get) => ({
   ...initial,
@@ -88,6 +107,8 @@ export const useProject = create<ProjectState>((set, get) => ({
         rotation: IDENTITY_QUAT,
         scale: 1,
         layFlatMode: false,
+        mold: null,
+        moldStatus: 'idle',
         // Stay on the import step so the user sees the health report first.
         step: 'import',
       });
@@ -97,6 +118,25 @@ export const useProject = create<ProjectState>((set, get) => ({
   },
 
   setStep: (step) => set({ step, layFlatMode: false }),
+  setMoldParams: (patch) => set({ moldParams: { ...get().moldParams, ...patch } }),
+  resetMoldParams: () => set({ moldParams: DEFAULT_BOX_PARAMS }),
+
+  async buildMold() {
+    const s = get();
+    if (!s.mesh) return;
+    const id = ++moldRequest;
+    set({ moldStatus: 'building', moldError: null });
+    try {
+      const placement = computePlacement(s.mesh, s.rotation, UNIT_SCALE[s.units] * s.scale);
+      const placed = transformMesh(s.mesh, placement.matrix);
+      const { result, ms } = await geometry().boxMold(placed, s.moldParams);
+      if (id !== moldRequest) return; // a newer request is running
+      set({ mold: result, moldStatus: 'ready', moldMs: ms });
+    } catch (e) {
+      if (id !== moldRequest) return;
+      set({ moldStatus: 'error', moldError: (e as Error).message });
+    }
+  },
   setUnits: (units) => set({ units, unitSuggestion: null }),
   setScale: (scale) => set({ scale: Math.min(100, Math.max(0.01, scale)) }),
   rotate: (axis, degrees) => set({ rotation: rotateAbout(get().rotation, axis, degrees) }),
@@ -121,6 +161,7 @@ export const useProject = create<ProjectState>((set, get) => ({
       units: saved.units,
       rotation: saved.rotation,
       scale: saved.scale,
+      moldParams: { ...DEFAULT_BOX_PARAMS, ...(saved.moldParams ?? {}) },
     });
   },
 }));
@@ -134,13 +175,14 @@ interface SavedProject {
   units: Units;
   rotation: Quat;
   scale: number;
+  moldParams?: Partial<BoxMoldParams>;
 }
 
 /** Autosave (debounced) whenever the project content changes. */
 let timer: ReturnType<typeof setTimeout> | undefined;
 useProject.subscribe((s, prev) => {
   if (s.status !== 'ready' || !s.mesh) return;
-  if (s.mesh === prev.mesh && s.rotation === prev.rotation && s.scale === prev.scale && s.units === prev.units && s.step === prev.step) return;
+  if (s.mesh === prev.mesh && s.rotation === prev.rotation && s.scale === prev.scale && s.units === prev.units && s.step === prev.step && s.moldParams === prev.moldParams) return;
   clearTimeout(timer);
   timer = setTimeout(() => {
     const saved: SavedProject = {
@@ -152,7 +194,21 @@ useProject.subscribe((s, prev) => {
       units: s.units,
       rotation: s.rotation,
       scale: s.scale,
+      moldParams: s.moldParams,
     };
     void saveProject(saved);
   }, 500);
+});
+
+/** Rebuild the mold 300 ms after the master or a setting changes (on the mold steps). */
+let moldTimer: ReturnType<typeof setTimeout> | undefined;
+useProject.subscribe((s, prev) => {
+  const onMoldStep = s.step === 'mold' || s.step === 'download';
+  if (!onMoldStep || !s.mesh) return;
+  const changed =
+    s.moldParams !== prev.moldParams || s.mesh !== prev.mesh || s.rotation !== prev.rotation ||
+    s.scale !== prev.scale || s.units !== prev.units || (s.step !== prev.step && !s.mold);
+  if (!changed) return;
+  clearTimeout(moldTimer);
+  moldTimer = setTimeout(() => void useProject.getState().buildMold(), s.mold ? 300 : 0);
 });
