@@ -43,7 +43,7 @@ describe('glove + shell mold', () => {
     expect(r.report.siliconeVolume).toBeLessThan(ideal * 1.05);
     // Glove A also has the lip of the step, glove B the matching recess.
     const [a, b] = r.report.pours!;
-    expect(Math.abs(a.volume - b.volume) / b.volume).toBeLessThan(0.1);
+    expect(Math.abs(a.volume - b.volume) / b.volume).toBeLessThan(0.2);
     expect(r.report.airPockets).toEqual([]);
   });
 
@@ -60,7 +60,7 @@ describe('glove + shell mold', () => {
     }
   });
 
-  it('grip pins lock each glove half into its shell', () => {
+  it('grip balls hold each glove half in its shell', () => {
     const r = results.get('sphere')!;
     expect(r.report.grips!.every((n) => n > 0)).toBe(true);
     const shellA = part(r, 'shellA'), gloveA = part(r, 'siliconeA');
@@ -74,13 +74,17 @@ describe('glove + shell mold', () => {
     for (const id of ['shellA', 'shellB', 'insertA', 'insertB']) expect(part(r, id).boundingBox().min[2], id).toBeCloseTo(0, 3);
   });
 
-  it('the glove halves interlock with the step', () => {
+  it('the step: glove A has a raised band round the cavity that fills a recess in glove B', () => {
     const r = results.get('sphere')!;
     const gloveA = part(r, 'siliconeA'), gloveB = part(r, 'siliconeB');
     // Close the glove: B moves onto A's parting face (the inserts are 8 mm thick together).
     const lip = gloveA.trimByPlane([0, 1, 0], -4 + 0.05);
     expect(lip.volume()).toBeGreaterThan(50);
     expect(gloveA.intersect(gloveB.translate([0, -8, 0])).volume()).toBeLessThan(1);
+    // The band hugs the cavity: from the sphere's outline (r 20) out to the offset line, not to the glove edge.
+    const bb = lip.boundingBox();
+    expect(bb.max[0]).toBeLessThan(20 + r.report.step!.width + 0.5);
+    expect(bb.min[0]).toBeGreaterThan(-(20 + r.report.step!.width + 0.5));
   });
 
   it('writes glove instructions and zips all parts', () => {

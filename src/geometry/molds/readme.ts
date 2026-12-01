@@ -188,8 +188,9 @@ export function gloveReadme(opts: {
     `  The gap between each shell half and the model is a silicone glove about ${mm(params.gloveThickness)} thick; you pour`,
     '  both halves at once through the funnels at the top. The glove uses much less silicone than a box',
     '  mold, and the shell keeps it in shape when casting.',
-    `  A ${mm(step.depth)} step runs around the model on the parting faces, so the glove halves line up by themselves.`,
-    ...(grips ? ['  Small T-pins inside each shell are moulded into the glove, so each glove half snaps into its shell', '  and stays in place while you cast.'] : []),
+    `  Around the model, a ${mm(step.width)} wide band of glove A stands ${mm(step.depth)} proud and seats in a matching recess`,
+    '  in glove B, so the halves line up by themselves; further out the parting faces are flat.',
+    ...(grips ? ['  Small balls inside each shell (1 mm off the wall) are moulded into the glove, so each glove half', '  snaps into its shell and stays in place while you cast.'] : []),
     '',
     'WHAT IS IN THIS ZIP',
     ...files.map((f) => `  ${f.file.padEnd(16)} ${f.name}${f.count > 1 ? `  (print ${f.count})` : ''}`),
@@ -217,7 +218,7 @@ export function gloveReadme(opts: {
   s('Let it cure fully. Unbolt, pull the shells apart (each glove half stays in its shell) and take out the inserts.');
   s('Cut off the silicone in the funnels and vents.');
   add('', 'CASTING');
-  s('Close the shells with the glove halves facing each other: the rim of glove A seats in glove B. Bolt them together.');
+  s('Close the shells with the glove halves facing each other: the raised band round the cavity on glove A seats in the recess on glove B. Bolt them together.');
   s('Stand the mold with the pour cup at the top.');
   s(`Pour the resin into the cup.${r.vents.length ? ` Keep pouring until resin shows in the ${r.vents.length} small vent hole${r.vents.length > 1 ? 's' : ''}.` : ''}`);
   s('After curing, unbolt, open the shells and take out the cast. Snip off the sprue and vents.');

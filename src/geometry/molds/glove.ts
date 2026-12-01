@@ -224,7 +224,7 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
   const sVentR = BOX.gloveVentDia / 2;
   const bossTop = ry1 - BOX.cupHeight - 2;
   const ribT = 2, ribSpacing = 18, wallT = 2;
-  const pinL = 4, pinNeck = 1.5, pinHead = 3, ribH = 1.5;
+  const gripR = 2, gripNeck = 1, gripGap = 1, gripSpacing = 15;
   const funnelXs: number[] = [];
 
   const built = sides.map((sd) => {
@@ -265,63 +265,36 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
     }
     const best = found.best;
 
-    // Grip: T-pins standing on the inside of the shell, each tied to the
-    // cavity edge by a low rib. The silicone flows round the heads and snaps
-    // over them, so each glove half stays seated in its shell.
-    const U = sd.U.slice();
+    // Grip: small balls standing 1 mm off the inside of the shell on a thin
+    // neck. The silicone flows round them and snaps over the soft 1 mm
+    // undercut; the round front makes it easy to push the glove back on.
+    const U = sd.U;
     const pinSolids: Manifold[] = [];
     if (params.gloveGrip) {
       const M = sd.name === 'A' ? MA : MB;
       const spots: [number, number][] = [];
-      const step = Math.max(1, Math.round(ribSpacing / g));
+      const step = Math.max(1, Math.round(gripSpacing / g));
       for (let j = sj0; j <= sj1; j += step) {
         for (let i = si0; i <= si1; i += step) {
           const k = j * grid.nx + i;
           const top = sd.U[k];
           if (top === NONE) continue;
           const below = M[k] === NONE ? 0 : Math.max(0, M[k]);
-          if (top - below < pinL + 2.5) continue;
+          // Room for the gap, the ball and 1 mm of silicone over it.
+          if (top - below < gripGap + 2 * gripR + 1) continue;
           const x = grid.x0 + i * g, y = grid.y0 + j * g;
-          if (best && Math.abs(x - best.x) < 8 && Math.abs(top - best.u) < 8) continue;
+          if (best && Math.abs(x - best.x) < 7 && Math.abs(top - best.u) < 7) continue;
           if (Math.abs(x - gx) < cupR + 4 && y > gy - 4) continue;
           spots.push([i, j]);
         }
       }
-      for (const [i, j] of spots.slice(0, 8)) {
-        const k = j * grid.nx + i;
-        const top = sd.U[k];
+      for (const [i, j] of spots.slice(0, 16)) {
+        const top = sd.U[j * grid.nx + i];
         const x = grid.x0 + i * g, y = grid.y0 + j * g;
-        // Rib to the nearest edge of the cavity (8 directions).
-        let bestDir: [number, number] | null = null, bestLen = Infinity;
-        for (let a = 0; a < 8; a++) {
-          const dx = Math.cos((a * Math.PI) / 4), dy = Math.sin((a * Math.PI) / 4);
-          for (let d = 0; d < 200; d += g) {
-            const ii = Math.round(i + (dx * d) / g), jj = Math.round(j + (dy * d) / g);
-            if (ii < 0 || jj < 0 || ii >= grid.nx || jj >= grid.ny || sd.U[jj * grid.nx + ii] === NONE) {
-              if (d < bestLen) { bestLen = d; bestDir = [dx, dy]; }
-              break;
-            }
-          }
-        }
-        if (bestDir) {
-          const M2 = sd.name === 'A' ? MA : MB;
-          for (let d = 0; d <= bestLen; d += g / 2) {
-            for (const off of [-ribT / 2, 0, ribT / 2]) {
-              const px = x + bestDir[0] * d - bestDir[1] * off, py = y + bestDir[1] * d + bestDir[0] * off;
-              const ii = Math.round((px - grid.x0) / g), jj = Math.round((py - grid.y0) / g);
-              if (ii < 0 || jj < 0 || ii >= grid.nx || jj >= grid.ny) continue;
-              const kk = jj * grid.nx + ii;
-              if (sd.U[kk] === NONE) continue;
-              const floor = (M2[kk] === NONE ? 0 : Math.max(0, M2[kk])) + 2;
-              U[kk] = Math.max(Math.min(U[kk], sd.U[kk] - ribH), Math.min(sd.U[kk], floor));
-            }
-          }
-        }
-        const u0 = top - pinL;
+        const uc = top - gripGap - gripR; // ball centre (u decreases away from the wall)
         pinSolids.push(Manifold.union([
-          Manifold.cylinder(pinL - 1.5 + 0.8, pinNeck, pinNeck, 16).translate([x, y, u0 + 1.5]),
-          Manifold.cylinder(1.5, pinHead, pinNeck, 24).translate([x, y, u0 + 1]),
-          Manifold.cylinder(1, pinHead, pinHead, 24).translate([x, y, u0]),
+          Manifold.sphere(gripR, 24).translate([x, y, uc]),
+          Manifold.cylinder(top + 0.6 - uc, gripNeck, gripNeck, 16).translate([x, y, uc]),
         ]));
       }
     }
@@ -453,9 +426,10 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
 
   // 6. Mold-frame parts.
   const slab = (cs: CrossSection, y0: number, y1: number) => cs.extrude(y1 - y0).rotate([90, 0, 0]).translate([0, y1, dz]);
-  // Step: from 2.5 mm around the model out to the edge of the glove, the
-  // parting face is set back on insert A and raised on insert B, so glove A
-  // gets a deeper rim that seats in glove B. A single step, no groove.
+  // Step: a band from the model's outline out to an offset line. Inside it
+  // the parting face is set back on insert A and raised on insert B, so glove
+  // A gets a raised band round the cavity that seats in a matching recess in
+  // glove B; outside it both faces are one flat plane out to the edge.
   const rows: CrossSection[] = [];
   for (let j = 0; j < grid.ny; j++) {
     let start = -1;
@@ -470,8 +444,8 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
     }
   }
   const footprint = CrossSection.union(rows).offset(-g, 'Round', 2, 24);
-  const stepIn = 2.5;
-  let band = footprint.subtract(section.offset(stepIn, 'Round', 2, 48));
+  const stepW = Math.max(2, Math.min(4, t - 2));
+  let band = section.offset(stepW, 'Round', 2, 48).intersect(footprint).subtract(section);
   const cut = (x: number, y: number, half: number) => CrossSection.square([2 * half, ry1 - y + 1]).translate([x - half, y]);
   band = band.subtract(cut(gx, gy - 3, sprueR + 1.5));
   for (const v of inPlaneVents) band = band.subtract(cut(v[0], v[1] - 2, vr + 1.5));
@@ -582,7 +556,7 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
     partingHeight: h,
     fillHeight: height,
     fillHeights: [height],
-    step: { depth: s, width: Math.max(0, t - stepIn) },
+    step: { depth: s, width: stepW },
     wallHeight: height,
     sceneSize: [rx1 - rx0 + 30, depth + 40, height + funnelH + 10],
     siliconeVolume,

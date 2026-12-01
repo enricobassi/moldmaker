@@ -8,7 +8,7 @@ export interface BoxMoldParams {
   flangeWidth: number;
   /** Glove: silicone pour funnel diameter (top). */
   funnelDia: number;
-  /** Glove: T-pins inside the shells that the silicone snaps over. */
+  /** Glove: small balls inside the shells that the silicone snaps over. */
   gloveGrip: boolean;
   /**
    * two-part: the model is split at a horizontal parting plane; each half is
