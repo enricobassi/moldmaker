@@ -18,6 +18,14 @@ export function loadManifold(wasmUrl?: string): Promise<ManifoldToplevel> {
   return instance;
 }
 
+/**
+ * Forget the loaded module so the next loadManifold() starts a fresh one.
+ * Used after a WASM failure: the old instance's state can no longer be trusted.
+ */
+export function resetManifold(): void {
+  instance = null;
+}
+
 /** Copy a Manifold's geometry into a plain mesh (positions only). */
 export function toMeshData(m: Manifold): MeshData {
   const mesh = m.getMesh();

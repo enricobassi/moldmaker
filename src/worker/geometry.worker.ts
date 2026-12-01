@@ -1,6 +1,6 @@
 import * as Comlink from 'comlink';
 import wasmUrl from 'manifold-3d/manifold.wasm?url';
-import { loadManifold, fromMeshData, toMeshData } from '../geometry/manifold';
+import { loadManifold, resetManifold, fromMeshData, toMeshData } from '../geometry/manifold';
 import { repairMesh } from '../geometry/repair';
 import { buildMessages, type HealthReport } from '../geometry/health';
 import type { MeshData } from '../geometry/types';
@@ -60,8 +60,21 @@ const moldApi = {
   /** Build the box mold for a master already placed in mold coordinates. */
   async boxMold(master: MeshData, params: BoxMoldParams): Promise<{ result: MoldResult; ms: number }> {
     const t0 = performance.now();
-    const wasm = await loadManifold(wasmUrl);
-    const result = buildBoxMold(wasm, master, params);
+    let result: MoldResult;
+    try {
+      result = buildBoxMold(await loadManifold(wasmUrl), master, params);
+    } catch (e) {
+      // A failure inside the WASM engine can leave it unusable for every later
+      // call. Start a fresh engine and try once more before giving up.
+      console.warn('Mold build failed, retrying with a fresh geometry engine:', e);
+      resetManifold();
+      try {
+        result = buildBoxMold(await loadManifold(wasmUrl), master, params);
+      } catch (e2) {
+        resetManifold();
+        throw e2;
+      }
+    }
     const buffers = new Set<ArrayBuffer>();
     for (const m of [...result.scene.map((s) => s.mesh), ...result.files.map((f) => f.mesh)]) {
       buffers.add(m.positions.buffer as ArrayBuffer);

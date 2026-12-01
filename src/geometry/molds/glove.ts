@@ -24,7 +24,7 @@ import { autoPartingHeight, splitChannels } from './twopart';
  *    exactly the "undercut fill" the rigid shell needs to slide off;
  *  - the shell = { 0 <= u <= S(x, y) } - C, S = U dilated by a ball of radius
  *    w (shell wall), raised to the flange thickness on a rectangle around it.
- * The height fields are meshed with manifold's levelSet.
+ * The height fields are meshed directly (grid top, flat bottom, side walls).
  *
  * Local frame of a side: (x, y, u). Mold frame (as the two-part box mold): the
  * insert is the plane y' = 0, model +Y points up (casting and pouring), side A
@@ -70,17 +70,46 @@ function dilate(grid: Grid, src: Float32Array, r: number): Float32Array {
   return out;
 }
 
-/** Bilinear sample; cells without a value count as `outside`. */
-function sample(grid: Grid, f: Float32Array, x: number, y: number, outside: number): number {
-  const fx = (x - grid.x0) / grid.g, fy = (y - grid.y0) / grid.g;
-  const i = Math.floor(fx), j = Math.floor(fy);
-  const tx = fx - i, ty = fy - j;
-  const at = (ii: number, jj: number) => {
-    if (ii < 0 || jj < 0 || ii >= grid.nx || jj >= grid.ny) return outside;
-    const v = f[jj * grid.nx + ii];
-    return v === NONE ? outside : Math.max(v, outside);
-  };
-  return (at(i, j) * (1 - tx) + at(i + 1, j) * tx) * (1 - ty) + (at(i, j + 1) * (1 - tx) + at(i + 1, j + 1) * tx) * ty;
+/**
+ * Closed mesh of a height field over grid nodes i0..i1, j0..j1: top surface
+ * at the field height (or `low` where there is none), flat bottom at
+ * `bottom`, vertical side walls. Watertight by construction, as long as every
+ * top height is above the bottom.
+ */
+function heightSlab(grid: Grid, f: Float32Array, i0: number, i1: number, j0: number, j1: number, low: number, bottom: number): MeshData {
+  const w = i1 - i0 + 1, hgt = j1 - j0 + 1;
+  const n = w * hgt;
+  const positions = new Float32Array(n * 2 * 3);
+  for (let j = 0; j < hgt; j++) {
+    for (let i = 0; i < w; i++) {
+      const k = j * w + i;
+      const v = f[(j + j0) * grid.nx + (i + i0)];
+      const x = grid.x0 + (i + i0) * grid.g, y = grid.y0 + (j + j0) * grid.g;
+      positions.set([x, y, v === NONE ? low : Math.max(v, low)], k * 3);
+      positions.set([x, y, bottom], (n + k) * 3);
+    }
+  }
+  const tri: number[] = [];
+  const T = (i: number, j: number) => j * w + i;
+  const B = (i: number, j: number) => n + j * w + i;
+  for (let j = 0; j < hgt - 1; j++) {
+    for (let i = 0; i < w - 1; i++) {
+      tri.push(T(i, j), T(i + 1, j), T(i + 1, j + 1), T(i, j), T(i + 1, j + 1), T(i, j + 1));
+      tri.push(B(i, j), B(i + 1, j + 1), B(i + 1, j), B(i, j), B(i, j + 1), B(i + 1, j + 1));
+    }
+  }
+  // Side walls, outward normals.
+  for (let i = 0; i < w - 1; i++) {
+    tri.push(B(i, 0), B(i + 1, 0), T(i + 1, 0), B(i, 0), T(i + 1, 0), T(i, 0)); // -y
+    const j = hgt - 1;
+    tri.push(B(i + 1, j), B(i, j), T(i, j), B(i + 1, j), T(i, j), T(i + 1, j)); // +y
+  }
+  for (let j = 0; j < hgt - 1; j++) {
+    tri.push(B(0, j + 1), B(0, j), T(0, j), B(0, j + 1), T(0, j), T(0, j + 1)); // -x
+    const i = w - 1;
+    tri.push(B(i, j), B(i, j + 1), T(i, j + 1), B(i, j), T(i, j + 1), T(i, j)); // +x
+  }
+  return { positions, indices: Uint32Array.from(tri) };
 }
 
 interface Side {
@@ -180,8 +209,6 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
   const piece = { A: pieceA, B: pieceB };
 
   // 5. Glove cavity and shell per side (local frame), plus funnel and vents.
-  // The glove's outer surface is meshed finer than the shell's outside.
-  const eCavity = Math.max(0.7, g * 1.5), eShell = Math.max(1, g * 2);
   const flangePlate = Manifold.cube([rx1 - rx0, ry1 - ry0, F]).translate([rx0, ry0, 0]);
   // Boss around the sprue and cup where they run up through the flange.
   const bossTop = ry1 - BOX.cupHeight - 2;
@@ -191,25 +218,22 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
   const sVentR = BOX.gloveVentDia / 2;
   const built = sides.map((sd) => {
     let maxU = 0, maxS = Math.max(F, cupR + 3);
-    let sx0 = Infinity, sx1 = -Infinity, sy0 = Infinity, sy1 = -Infinity;
+    let si0 = grid.nx, si1 = 0, sj0 = grid.ny, sj1 = 0;
     for (let k = 0; k < N; k++) {
       if (sd.U[k] > maxU) maxU = sd.U[k];
       if (sd.S[k] === NONE) continue;
       if (sd.S[k] > maxS) maxS = sd.S[k];
-      const x = grid.x0 + (k % grid.nx) * g, y = grid.y0 + Math.floor(k / grid.nx) * g;
-      sx0 = Math.min(sx0, x); sx1 = Math.max(sx1, x); sy0 = Math.min(sy0, y); sy1 = Math.max(sy1, y);
+      const i = k % grid.nx, j = Math.floor(k / grid.nx);
+      si0 = Math.min(si0, i); si1 = Math.max(si1, i); sj0 = Math.min(sj0, j); sj1 = Math.max(sj1, j);
     }
-    const cavitySub = Manifold.levelSet(
-      ([x, y, u]) => Math.min(sample(grid, sd.U, x, y, -2 * g) - u, u + 0.02),
-      { min: [sx0 - g, sy0 - g, -0.5], max: [sx1 + g, sy1 + g, maxU + g] },
-      eCavity,
-    );
+    // One cell of margin, so the slab's edges are outside the footprint.
+    si0 = Math.max(0, si0 - 1); sj0 = Math.max(0, sj0 - 1);
+    si1 = Math.min(grid.nx - 1, si1 + 1); sj1 = Math.min(grid.ny - 1, sj1 + 1);
+    // Cavity reaching below the plane (to cut the shell cleanly); outside
+    // the footprint its top sits below the plane.
+    const cavitySub = fromMeshData(wasm, heightSlab(grid, sd.U, si0, si1, sj0, sj1, -0.5, -1));
     const cavity = cavitySub.trimByPlane([0, 0, 1], 0);
-    const dome = Manifold.levelSet(
-      ([x, y, u]) => Math.min(sample(grid, sd.S, x, y, -2 * g) - u, u + 0.5),
-      { min: [sx0 - 2 * g, sy0 - 2 * g, -1], max: [sx1 + 2 * g, sy1 + 2 * g, maxS + g] },
-      eShell,
-    );
+    const dome = fromMeshData(wasm, heightSlab(grid, sd.S, si0, si1, sj0, sj1, -0.5, -1.5));
     const boss = Manifold.union([
       alongY(gx, 0, gy, bossTop + 0.01, sprueR + 3),
       alongY(gx, 0, bossTop, ry1, cupR + 3),
