@@ -60,13 +60,14 @@ describe('glove + shell mold', () => {
     }
   });
 
-  it('grip balls hold each glove half in its shell', () => {
-    const r = results.get('sphere')!;
+  it('grip rails are moulded into each glove half, straight along the pull', () => {
+    const r = results.get('sphere')!, plain = results.get('sphere-nogrip')!;
     expect(r.report.grips!.every((n) => n > 0)).toBe(true);
     const shellA = part(r, 'shellA'), gloveA = part(r, 'siliconeA');
     expect(shellA.intersect(gloveA).volume()).toBeLessThan(1);
-    // Pulled off without the glove, the pin heads catch the silicone.
-    expect(shellA.translate([0, -2, 0]).intersect(gloveA).volume()).toBeGreaterThan(5);
+    // The rails take silicone away from the glove and add it to the shell.
+    expect(gloveA.volume()).toBeLessThan(part(plain, 'siliconeA').volume() - 20);
+    expect(shellA.volume()).toBeGreaterThan(part(plain, 'shellA').volume() + 20);
   });
 
   it('shells have a flat back and stand on the table', () => {

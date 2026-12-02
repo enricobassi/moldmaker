@@ -40,7 +40,7 @@ export function App() {
       if (f) void useProject.getState().loadFile(f);
     };
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') useProject.getState().setLayFlatMode(false);
+      if (e.key === 'Escape') { useProject.getState().setLayFlatMode(false); useProject.getState().setRotateMode(false); }
     };
     window.addEventListener('dragover', over);
     window.addEventListener('dragleave', leave);
@@ -65,7 +65,8 @@ export function App() {
     if (!mold) return null;
     return mold.report.sceneSize;
   }, [mold]);
-  const fitKey = mold ? `mold-${mold.report.style}-${mold.report.shape}-${p.fileName}` : `${p.fileName}-${p.units}-${p.rotation.join(',')}`;
+  // Not keyed on the rotation: the view stays put while you turn the model.
+  const fitKey = mold ? `mold-${mold.report.style}-${mold.report.shape}-${p.fileName}` : `${p.fileName}-${p.units}`;
 
   // Parting preview on the orient step: plane and live undercut map.
   const splitOn = p.step === 'orient' && p.moldParams.partingHeight !== null;
@@ -106,11 +107,14 @@ export function App() {
           onLayFlat={p.layFlatOn}
           undercut={splitCurrent?.triangles ?? null}
           partingZ={splitOn ? p.moldParams.partingHeight : null}
+          rotateMode={p.step === 'orient' && p.rotateMode}
+          onRotateView={p.rotateView}
         />
         {!p.mesh && <div className="empty">Load a model to start</div>}
         {onMoldStep && p.moldStatus === 'building' && <div className="hint">Building the mold…</div>}
         {p.step === 'orient' && p.parting.status === 'searching' && <div className="hint">Looking for the best parting plane…</div>}
         {splitOn && !p.layFlatMode && <div className="hint">Blue = parting plane{splitCurrent ? (splitCurrent.triangles.length ? ' · red = undercuts' : ' · no undercuts') : ''}</div>}
+        {p.step === 'orient' && p.rotateMode && <div className="hint">Drag the ring or click an arrow to turn the model in the plane of the screen · orbit the view to pick another axis</div>}
         {p.layFlatMode && <div className="hint">Click the face that goes on the plate · orange = rests flat, red = model would stick out below · Esc to cancel</div>}
       </main>
       {dragging && <div className="drop-overlay">Drop your STL, OBJ or 3MF file</div>}

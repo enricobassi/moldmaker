@@ -3,7 +3,7 @@ import type { MeshData } from '../geometry/types';
 import type { HealthReport } from '../geometry/health';
 import { parseModel } from '../geometry/io/load';
 import { suggestUnits, type Units } from '../geometry/units';
-import { IDENTITY_QUAT, layFlat, rotateAbout, alignParting, computePlacement, transformMesh, type Quat } from '../geometry/placement';
+import { IDENTITY_QUAT, layFlat, rotateAbout, rotateAboutAxis, alignParting, computePlacement, transformMesh, type Quat } from '../geometry/placement';
 import type { PartingCandidate } from '../geometry/parting';
 import { UNIT_SCALE } from '../geometry/units';
 import { DEFAULT_BOX_PARAMS, type BoxMoldParams } from '../geometry/molds/params';
@@ -58,6 +58,8 @@ export interface ProjectState {
   /** Extra uniform scale on top of units (1 = actual size). */
   scale: number;
   layFlatMode: boolean;
+  /** On-screen rotation arrows shown on the orient step. */
+  rotateMode: boolean;
   moldParams: BoxMoldParams;
   mold: MoldResult | null;
   moldStatus: MoldStatus;
@@ -74,6 +76,9 @@ export interface ProjectState {
   rotate: (axis: 'x' | 'y' | 'z', degrees: number) => void;
   layFlatOn: (worldNormal: THREE.Vector3) => void;
   setLayFlatMode: (on: boolean) => void;
+  setRotateMode: (on: boolean) => void;
+  /** Turn the model about a world axis (e.g. the view direction). */
+  rotateView: (axis: [number, number, number], degrees: number) => void;
   resetOrientation: () => void;
   reset: () => void;
   restore: () => Promise<void>;
@@ -102,6 +107,7 @@ const initial = {
   rotation: IDENTITY_QUAT,
   scale: 1,
   layFlatMode: false,
+  rotateMode: false,
   moldParams: DEFAULT_BOX_PARAMS,
   mold: null as MoldResult | null,
   moldStatus: 'idle' as MoldStatus,
@@ -154,7 +160,7 @@ export const useProject = create<ProjectState>((set, get) => ({
     }
   },
 
-  setStep: (step) => set({ step, layFlatMode: false }),
+  setStep: (step) => set({ step, layFlatMode: false, rotateMode: false }),
   setMoldParams: (patch) => set({ moldParams: { ...get().moldParams, ...patch } }),
   resetMoldParams: () => set({ moldParams: DEFAULT_BOX_PARAMS }),
 
@@ -235,7 +241,9 @@ export const useProject = create<ProjectState>((set, get) => ({
   setScale: (scale) => set({ scale: Math.min(100, Math.max(0.01, scale)), parting: { ...get().parting, candidates: [], status: 'idle', applied: null, appliedRotation: null } }),
   rotate: (axis, degrees) => set({ rotation: rotateAbout(get().rotation, axis, degrees) }),
   layFlatOn: (n) => set({ rotation: layFlat(get().rotation, n), layFlatMode: false }),
-  setLayFlatMode: (on) => set({ layFlatMode: on }),
+  setLayFlatMode: (on) => set({ layFlatMode: on, rotateMode: on ? false : get().rotateMode }),
+  setRotateMode: (on) => set({ rotateMode: on, layFlatMode: on ? false : get().layFlatMode }),
+  rotateView: (axis, degrees) => set({ rotation: rotateAboutAxis(get().rotation, axis, degrees) }),
   resetOrientation: () => set({ rotation: IDENTITY_QUAT }),
   reset: () => {
     set({ ...initial });

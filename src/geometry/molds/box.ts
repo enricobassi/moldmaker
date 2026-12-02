@@ -74,7 +74,7 @@ export interface MoldReport {
   /** Glove: alignment pin holes, silicone vents in each shell half. */
   pins?: number;
   shellVents?: number[];
-  /** Glove: grip balls in each shell half. */
+  /** Glove: grip rails in each shell half. */
   grips?: number[];
 }
 

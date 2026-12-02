@@ -52,6 +52,13 @@ export function rotateAbout(current: Quat, axis: 'x' | 'y' | 'z', degrees: numbe
   return [result.x, result.y, result.z, result.w];
 }
 
+/** Rotate by `degrees` about any world axis (unit vector), applied after the current rotation. */
+export function rotateAboutAxis(current: Quat, axis: [number, number, number], degrees: number): Quat {
+  const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(...axis).normalize(), THREE.MathUtils.degToRad(degrees));
+  const result = q.multiply(new THREE.Quaternion(...current)).normalize();
+  return [result.x, result.y, result.z, result.w];
+}
+
 /**
  * Rotation that turns a parting plane horizontal: the pull direction `dir`
  * (placed coordinates) points up, then a turn about Z makes `castUp` (the side

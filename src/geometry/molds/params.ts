@@ -8,7 +8,7 @@ export interface BoxMoldParams {
   flangeWidth: number;
   /** Glove: silicone pour funnel diameter (top). */
   funnelDia: number;
-  /** Glove: small balls inside the shells that the silicone snaps over. */
+  /** Glove: rails with a round bead at the rim of each shell, moulded into the glove. */
   gloveGrip: boolean;
   /**
    * two-part: the model is split at a horizontal parting plane; each half is

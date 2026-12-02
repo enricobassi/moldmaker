@@ -224,6 +224,104 @@ export interface ViewerProps {
   /** Parting preview on the bare master: undercut triangles and the plane height. */
   undercut?: Uint32Array | null;
   partingZ?: number | null;
+  /** Show the on-screen rotation ring; it turns the model about the view direction. */
+  rotateMode?: boolean;
+  onRotateView?: (axis: [number, number, number], degrees: number) => void;
+}
+
+interface CameraHandle {
+  camera: THREE.Camera;
+  controls: OrbitControlsImpl | null;
+}
+
+/** Keeps a handle on the camera and controls for the HTML overlays. */
+function CameraProbe({ handle }: { handle: { current: CameraHandle | null } }) {
+  const camera = useThree((s) => s.camera);
+  const controls = useThree((s) => s.controls) as OrbitControlsImpl | null;
+  useEffect(() => {
+    handle.current = { camera, controls };
+  }, [camera, controls, handle]);
+  return null;
+}
+
+/**
+ * Two curved arrows on a ring round the model: drag the ring (or click an
+ * arrow for 15°) to turn the model in the plane of the screen.
+ */
+function RotateRing({ handle, onRotate }: { handle: { current: CameraHandle | null }; onRotate: (axis: [number, number, number], degrees: number) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<[number, number]>([0, 0]);
+  const drag = useRef<number | null>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setSize([el.clientWidth, el.clientHeight]));
+    ro.observe(el);
+    setSize([el.clientWidth, el.clientHeight]);
+    return () => ro.disconnect();
+  }, []);
+  // Axis pointing from the model towards the viewer: counter-clockwise on screen is a positive turn about it.
+  const towardViewer = (): [number, number, number] => {
+    const h = handle.current;
+    if (!h) return [0, 0, 1];
+    const target = h.controls ? h.controls.target : new THREE.Vector3();
+    const v = h.camera.position.clone().sub(target).normalize();
+    return [v.x, v.y, v.z];
+  };
+  const [w, hgt] = size;
+  const cx = w / 2, cy = hgt / 2, R = Math.max(40, 0.36 * Math.min(w, hgt));
+  const angleAt = (e: React.PointerEvent) => {
+    const r = box.current!.getBoundingClientRect();
+    return Math.atan2(-(e.clientY - r.top - cy), e.clientX - r.left - cx);
+  };
+  const onDown = (e: React.PointerEvent) => {
+    (e.target as Element).setPointerCapture(e.pointerId);
+    drag.current = angleAt(e);
+  };
+  const onMove = (e: React.PointerEvent) => {
+    if (drag.current === null) return;
+    const a = angleAt(e);
+    let d = a - drag.current;
+    if (d > Math.PI) d -= 2 * Math.PI;
+    if (d < -Math.PI) d += 2 * Math.PI;
+    if (Math.abs(d) < 0.004) return;
+    drag.current = a;
+    onRotate(towardViewer(), THREE.MathUtils.radToDeg(d));
+  };
+  const onUp = () => { drag.current = null; };
+  const pt = (deg: number, r = R) => [cx + r * Math.cos((deg * Math.PI) / 180), cy - r * Math.sin((deg * Math.PI) / 180)];
+  const arc = (from: number, to: number) => {
+    const [x0, y0] = pt(from), [x1, y1] = pt(to);
+    return `M ${x0} ${y0} A ${R} ${R} 0 0 ${to > from ? 0 : 1} ${x1} ${y1}`;
+  };
+  const head = (at: number, dir: 1 | -1) => {
+    // Arrowhead at angle `at`, pointing along the ring in direction dir (+1 = counter-clockwise).
+    const [x, y] = pt(at);
+    const t = ((at + dir * 90) * Math.PI) / 180;
+    const tx = Math.cos(t), ty = -Math.sin(t);
+    const nx = -ty, ny = tx;
+    return `M ${x - tx * 14 + nx * 9} ${y - ty * 14 + ny * 9} L ${x} ${y} L ${x - tx * 14 - nx * 9} ${y - ty * 14 - ny * 9}`;
+  };
+  return (
+    <div ref={box} className="rotate-overlay">
+      {w > 0 && (
+        <svg width={w} height={hgt}>
+          <circle cx={cx} cy={cy} r={R} fill="none" stroke="#d9c7a7" strokeOpacity={0.35} strokeWidth={2} strokeDasharray="6 6" />
+          <circle className="grab" cx={cx} cy={cy} r={R} fill="none" stroke="transparent" strokeWidth={26} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} />
+          <g className="arrow" onClick={() => onRotate(towardViewer(), 15)} onPointerDown={(e) => e.stopPropagation()}>
+            <title>Turn 15° counter-clockwise</title>
+            <path d={arc(20, 70)} fill="none" stroke="#d9c7a7" strokeWidth={5} strokeLinecap="round" />
+            <path d={head(70, 1)} fill="none" stroke="#d9c7a7" strokeWidth={5} strokeLinecap="round" strokeLinejoin="round" />
+          </g>
+          <g className="arrow" onClick={() => onRotate(towardViewer(), -15)} onPointerDown={(e) => e.stopPropagation()}>
+            <title>Turn 15° clockwise</title>
+            <path d={arc(250, 200)} fill="none" stroke="#d9c7a7" strokeWidth={5} strokeLinecap="round" />
+            <path d={head(200, -1)} fill="none" stroke="#d9c7a7" strokeWidth={5} strokeLinecap="round" strokeLinejoin="round" />
+          </g>
+        </svg>
+      )}
+    </div>
+  );
 }
 
 function PartingPlane({ z, size }: { z: number; size: [number, number, number] }) {
@@ -237,8 +335,10 @@ function PartingPlane({ z, size }: { z: number; size: [number, number, number] }
 }
 
 /** 3D view in millimetres, Z up (the mold coordinate system). The build plate is z = 0. */
-export function Viewer({ mesh, placement, fitKey, layFlatMode, onLayFlat, mold, moldView, fitSize, undercut, partingZ }: ViewerProps) {
+export function Viewer({ mesh, placement, fitKey, layFlatMode, onLayFlat, mold, moldView, fitSize, undercut, partingZ, rotateMode, onRotateView }: ViewerProps) {
+  const handle = useRef<CameraHandle | null>(null);
   return (
+    <>
     <Canvas
       camera={{ position: [120, -160, 110], up: [0, 0, 1], fov: 40, near: 0.5, far: 20000 }}
       onCreated={({ camera }) => camera.up.set(0, 0, 1)}
@@ -264,10 +364,13 @@ export function Viewer({ mesh, placement, fitKey, layFlatMode, onLayFlat, mold, 
         infiniteGrid
       />
       <OrbitControls makeDefault />
+      <CameraProbe handle={handle} />
       <CameraFit size={fitSize ?? placement?.size ?? null} fitKey={fitKey} />
       <GizmoHelper alignment="bottom-right" margin={[70, 70]}>
         <GizmoViewport />
       </GizmoHelper>
     </Canvas>
+    {rotateMode && onRotateView && !mold && <RotateRing handle={handle} onRotate={onRotateView} />}
+    </>
   );
 }

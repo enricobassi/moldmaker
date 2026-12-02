@@ -191,7 +191,7 @@ export function gloveReadme(opts: {
     `  The parting faces have one ${mm(step.depth)} step: a flat plateau ${mm(step.width)} wide round the model, a straight`,
     '  wall, then one flat plane out to the edge. It stands proud on glove A and is a recess on glove B, so the',
     '  halves line up by themselves.',
-    ...(grips ? ['  Small balls inside each shell (1 mm off the wall) are moulded into the glove, so each glove half', '  snaps into its shell and stays in place while you cast.'] : []),
+    ...(grips ? ['  Short rails with a round bead at the rim of each shell are moulded into the glove: each glove half', '  slides into its shell along them and stays against the shell while you cast.'] : []),
     '',
     'WHAT IS IN THIS ZIP',
     ...files.map((f) => `  ${f.file.padEnd(16)} ${f.name}${f.count > 1 ? `  (print ${f.count})` : ''}`),

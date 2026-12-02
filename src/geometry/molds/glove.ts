@@ -40,6 +40,8 @@ interface Grid {
 }
 
 const NONE = -Infinity;
+/** Radius of the rounding of the glove's outside (shell cavity), mm. */
+const ROUNDING = 4;
 
 /** Ball dilation of a height field: out(p) = max over |d| <= r of src(p + d) + sqrt(r² - d²). */
 function dilate(grid: Grid, src: Float32Array, r: number): Float32Array {
@@ -63,6 +65,35 @@ function dilate(grid: Grid, src: Float32Array, r: number): Float32Array {
         if (v === NONE) continue;
         const c = v + offs[o + 2];
         if (c > best) best = c;
+      }
+      out[j * nx + i] = best;
+    }
+  }
+  return out;
+}
+
+/** Ball erosion: out(p) = min over |d| <= r of src(p + d) - sqrt(r² - d²); next to a cell without a value there is none. */
+function erode(grid: Grid, src: Float32Array, r: number): Float32Array {
+  const { nx, ny, g } = grid;
+  const R = Math.ceil(r / g);
+  const offs: number[] = [];
+  for (let dj = -R; dj <= R; dj++) {
+    for (let di = -R; di <= R; di++) {
+      const d2 = (di * g) ** 2 + (dj * g) ** 2;
+      if (d2 <= r * r) offs.push(di, dj, Math.sqrt(r * r - d2));
+    }
+  }
+  const out = new Float32Array(src.length).fill(NONE);
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) {
+      if (src[j * nx + i] === NONE) continue;
+      let best = Infinity;
+      for (let o = 0; o < offs.length; o += 3) {
+        const ii = i + offs[o], jj = j + offs[o + 1];
+        const v = ii < 0 || jj < 0 || ii >= nx || jj >= ny ? NONE : src[jj * nx + ii];
+        if (v === NONE) { best = NONE; break; }
+        const c = v - offs[o + 2];
+        if (c < best) best = c;
       }
       out[j * nx + i] = best;
     }
@@ -160,8 +191,16 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
     }
   }
   const sides: Side[] = (['A', 'B'] as const).map((name) => {
-    const U = dilate(grid, name === 'A' ? MA : MB, t);
-    for (let k = 0; k < N; k++) if (U[k] <= 0) U[k] = NONE;
+    const U0 = dilate(grid, name === 'A' ? MA : MB, t);
+    for (let k = 0; k < N; k++) if (U0[k] <= 0) U0[k] = NONE;
+    // Round off the cavity (a ball closing): fills creases and notches, so the
+    // glove has no corners that catch when it goes into or out of the shell.
+    // It never gets thinner than the set thickness.
+    const U = erode(grid, dilate(grid, U0, ROUNDING), ROUNDING);
+    for (let k = 0; k < N; k++) {
+      if (U0[k] !== NONE && (U[k] === NONE || U[k] < U0[k])) U[k] = U0[k];
+      if (U[k] !== NONE && U[k] <= 0) U[k] = NONE;
+    }
     return { name, sign: name === 'A' ? 1 : -1, U, S: dilate(grid, U, w) } as Side;
   });
 
@@ -224,7 +263,7 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
   const sVentR = BOX.gloveVentDia / 2;
   const bossTop = ry1 - BOX.cupHeight - 2;
   const ribT = 2, ribSpacing = 18, wallT = 2;
-  const gripR = 2, gripNeck = 1, gripGap = 1, gripSpacing = 15;
+  const gripSpacing = 20;
   const funnelXs: number[] = [];
 
   const built = sides.map((sd) => {
@@ -265,37 +304,54 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
     }
     const best = found.best;
 
-    // Grip: small balls standing 1 mm off the inside of the shell on a thin
-    // neck. The silicone flows round them and snaps over the soft 1 mm
-    // undercut; the round front makes it easy to push the glove back on.
+    // Grip: rails along the pull direction at the rim of the cavity, each a
+    // round bead on a thin neck tied to the shell wall (a soft ~1 mm undercut
+    // the silicone snaps over). Being straight along the pull, they print
+    // without supports whether the shell lies on its back or on its flange.
     const U = sd.U;
     const pinSolids: Manifold[] = [];
     if (params.gloveGrip) {
-      const M = sd.name === 'A' ? MA : MB;
-      const spots: [number, number][] = [];
-      const step = Math.max(1, Math.round(gripSpacing / g));
-      for (let j = sj0; j <= sj1; j += step) {
-        for (let i = si0; i <= si1; i += step) {
-          const k = j * grid.nx + i;
-          const top = sd.U[k];
-          if (top === NONE) continue;
-          const below = M[k] === NONE ? 0 : Math.max(0, M[k]);
-          // Room for the gap, the ball and 1 mm of silicone over it.
-          if (top - below < gripGap + 2 * gripR + 1) continue;
-          const x = grid.x0 + i * g, y = grid.y0 + j * g;
-          if (best && Math.abs(x - best.x) < 7 && Math.abs(top - best.u) < 7) continue;
-          if (Math.abs(x - gx) < cupR + 4 && y > gy - 4) continue;
-          spots.push([i, j]);
+      const r = t >= 6 ? 2 : Math.max(1, (t - 2) / 2);
+      const neckGap = 1, railL = Math.min(6, maxU);
+      // Rim cells: inside the cavity, next to a cell outside it.
+      const rim: [number, number][] = [];
+      let cx = 0, cy = 0, n = 0;
+      for (let j = sj0; j <= sj1; j++) {
+        for (let i = si0; i <= si1; i++) {
+          if (U[j * grid.nx + i] === NONE) continue;
+          cx += i; cy += j; n++;
+          const out = (ii: number, jj: number) => ii < 0 || jj < 0 || ii >= grid.nx || jj >= grid.ny || U[jj * grid.nx + ii] === NONE;
+          if (out(i - 1, j) || out(i + 1, j) || out(i, j - 1) || out(i, j + 1)) rim.push([i, j]);
         }
       }
-      for (const [i, j] of spots.slice(0, 16)) {
-        const top = sd.U[j * grid.nx + i];
+      cx /= n || 1; cy /= n || 1;
+      rim.sort((p1, p2) => Math.atan2(p1[1] - cy, p1[0] - cx) - Math.atan2(p2[1] - cy, p2[0] - cx));
+      let last: [number, number] | null = null;
+      const R3 = Math.round(3 / g);
+      for (const [i, j] of rim) {
         const x = grid.x0 + i * g, y = grid.y0 + j * g;
-        const uc = top - gripGap - gripR; // ball centre (u decreases away from the wall)
-        pinSolids.push(Manifold.union([
-          Manifold.sphere(gripR, 24).translate([x, y, uc]),
-          Manifold.cylinder(top + 0.6 - uc, gripNeck, gripNeck, 16).translate([x, y, uc]),
-        ]));
+        if (last && Math.hypot(x - last[0], y - last[1]) < gripSpacing) continue;
+        if (Math.abs(x - gx) < cupR + 6 && y > gy - 6) continue;
+        if (best && Math.abs(x - best.x) < funnelOut + 5 && y > best.y - 6) continue;
+        // Inward direction: towards the middle of the nearby cavity cells.
+        let mx = 0, my = 0, m = 0;
+        for (let dj = -R3; dj <= R3; dj++) {
+          for (let di = -R3; di <= R3; di++) {
+            const ii = i + di, jj = j + dj;
+            if (ii < 0 || jj < 0 || ii >= grid.nx || jj >= grid.ny || U[jj * grid.nx + ii] === NONE) continue;
+            mx += di; my += dj; m++;
+          }
+        }
+        const len = Math.hypot(mx, my);
+        if (!m || len < 1e-6) continue;
+        const nxi = mx / len, nyi = my / len;
+        const bx = x + nxi * (neckGap + r), by = y + nyi * (neckGap + r);
+        const profile = CrossSection.union([
+          CrossSection.circle(r, 24).translate([bx, by]),
+          CrossSection.hull([CrossSection.circle(r / 2, 12).translate([x - nxi * 1.5, y - nyi * 1.5]), CrossSection.circle(r / 2, 12).translate([bx, by])]),
+        ]);
+        pinSolids.push(profile.extrude(railL));
+        last = [x, y];
       }
     }
 

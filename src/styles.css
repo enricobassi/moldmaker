@@ -86,3 +86,17 @@ ul.files li { display: flex; justify-content: space-between; align-items: center
 
 .split-adjust { margin-top: 8px; }
 .split-adjust input[type='number'] { width: 64px; }
+
+.tool { border-left: 3px solid var(--tool, #555); padding: 2px 0 6px 10px; margin: 12px 0; }
+.tool h3 { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.tool .swatch { width: 10px; height: 10px; border-radius: 2px; background: var(--tool); display: inline-block; }
+.tool .rotate-row button, .tool .tool-buttons button { border-color: color-mix(in srgb, var(--tool) 55%, transparent); }
+.tool .rotate-row button:hover, .tool .tool-buttons button:hover { background: color-mix(in srgb, var(--tool) 20%, transparent); }
+.tool-buttons { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+.tool-model { --tool: #d9c7a7; }
+.tool-plane { --tool: #3fb8f5; }
+.plane-adjust input[type='number'] { width: 64px; }
+.rotate-overlay { position: absolute; inset: 0; pointer-events: none; }
+.rotate-overlay .grab { pointer-events: stroke; cursor: grab; }
+.rotate-overlay .arrow { pointer-events: all; cursor: pointer; }
+.rotate-overlay .arrow:hover path { stroke-width: 7; }

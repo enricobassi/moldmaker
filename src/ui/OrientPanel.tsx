@@ -19,25 +19,30 @@ export function OrientPanel({ placement }: { placement: Placement | null }) {
     <section>
       <h2>2. Orient and size</h2>
 
-      <h3>Which side goes down?</h3>
-      <p className="muted small">
-        The bottom of the model sits on the base plate. The mold stays open there, so that is where you pour the cast later.
-      </p>
-      <button className={p.layFlatMode ? 'primary' : ''} onClick={() => p.setLayFlatMode(!p.layFlatMode)} data-testid="lay-flat">
-        {p.layFlatMode ? 'Click a face on the model…' : 'Lay flat: click a face'}
-      </button>
-      <div className="rotate-grid">
-        {(['x', 'y', 'z'] as const).map((axis) => (
-          <div key={axis} className="rotate-row">
-            <span>Rotate {axis.toUpperCase()}</span>
-            <button onClick={() => p.rotate(axis, -90)}>−90°</button>
-            <button onClick={() => p.rotate(axis, -15)}>−15°</button>
-            <button onClick={() => p.rotate(axis, 15)}>+15°</button>
-            <button onClick={() => p.rotate(axis, 90)}>+90°</button>
-          </div>
-        ))}
+      <div className="tool tool-model">
+        <h3><span className="swatch" /> Model</h3>
+        <p className="muted small">Turns the model. A parting plane, if shown, keeps its height.</p>
+        <div className="tool-buttons">
+          <button className={p.layFlatMode ? 'primary' : ''} onClick={() => p.setLayFlatMode(!p.layFlatMode)} data-testid="lay-flat">
+            {p.layFlatMode ? 'Click a face on the model…' : 'Lay flat: click a face'}
+          </button>
+          <button className={p.rotateMode ? 'primary' : ''} onClick={() => p.setRotateMode(!p.rotateMode)} title="Arrows round the model turn it in the plane of the screen">
+            {p.rotateMode ? 'Done rotating' : 'Rotate on screen'}
+          </button>
+        </div>
+        <div className="rotate-grid">
+          {(['x', 'y', 'z'] as const).map((axis) => (
+            <div key={axis} className="rotate-row">
+              <span>Rotate {axis.toUpperCase()}</span>
+              <button onClick={() => p.rotate(axis, -90)}>−90°</button>
+              <button onClick={() => p.rotate(axis, -15)}>−15°</button>
+              <button onClick={() => p.rotate(axis, 15)}>+15°</button>
+              <button onClick={() => p.rotate(axis, 90)}>+90°</button>
+            </div>
+          ))}
+        </div>
+        <button className="link small" onClick={p.resetOrientation}>Reset orientation</button>
       </div>
-      <button className="link" onClick={p.resetOrientation}>Reset orientation</button>
 
       <PartingSection />
 
@@ -102,18 +107,18 @@ export function OrientPanel({ placement }: { placement: Placement | null }) {
   );
 }
 
-/** Automatic parting plane: fewest undercuts, turned horizontal for the two-part mold. */
+/** Parting plane: automatic search, then tilt and height by hand. */
 function PartingSection() {
   const p = useProject();
   const ps = p.parting;
   const current = ps.applied !== null && ps.appliedRotation === p.rotation;
   const applied = current ? ps.candidates[ps.applied!] : null;
   return (
-    <>
-      <h3>Best split for a two-part mold</h3>
+    <div className="tool tool-plane">
+      <h3><span className="swatch" /> Parting plane</h3>
       <p className="muted small">
-        Finds the parting plane that leaves the fewest undercuts (places where the silicone would lock onto the
-        model) and turns the model so that plane is horizontal.
+        Where the mold splits in two. "Find the best split" looks for the plane with the fewest undercuts (places where
+        the silicone would lock onto the model) and lays it flat.
       </p>
       <label className="row" title="Undercuts shallower than this are ignored: the silicone stretches over them">
         Silicone can stretch over
@@ -136,51 +141,47 @@ function PartingSection() {
           ))}
         </div>
       )}
-      <SplitAdjust />
+      <PlaneAdjust />
       {applied && applied.undercutPct >= 0.05 && (
         <div className="msg msg-warn">
           <span className="icon">!</span>
-          <span>
-            Undercuts remain (red). Silicone may tear there or lock the cast. Try another option, a higher stretch value
-            for soft silicone, or wait for the glove + shell mold.
-          </span>
+          <span>Undercuts remain (red). Silicone may tear there or lock the cast. Try another option or a higher stretch value for soft silicone.</span>
         </div>
       )}
-      {ps.ms !== null && ps.candidates.length > 0 && <p className="muted small">Searched in {(ps.ms / 1000).toFixed(1)} s.</p>}
-    </>
+    </div>
   );
 }
 
-/** Fine-tune the split: turn the model about the plane, move the plane. */
-function SplitAdjust() {
+/** Tilt the parting plane (the model turns about it) and move it up and down. */
+function PlaneAdjust() {
   const p = useProject();
   const h = p.moldParams.partingHeight;
   if (!p.mesh) return null;
   if (h === null) {
     return (
       <p className="muted small">
-        Or set the split by hand: <button className="link small" onClick={() => p.rotateSplit('z', 0)}>show a parting plane</button>
+        Or place it by hand: <button className="link small" onClick={() => p.rotateSplit('z', 0)}>show the parting plane</button>
       </p>
     );
   }
   const sv = p.splitView;
   const current = sv && sv.rotation === p.rotation && sv.height === h;
+  // Tilting the plane by +a is turning the model by -a about it.
+  const tilt = (axis: 'x' | 'y', deg: number) => p.rotateSplit(axis, -deg);
   return (
-    <div className="split-adjust">
-      <h3>Adjust the split</h3>
-      <p className="muted small">Turn the model while the parting plane (blue) stays put, or move the plane up and down.</p>
+    <div className="plane-adjust">
       <div className="rotate-grid">
-        {(['x', 'y', 'z'] as const).map((axis) => (
+        {(['x', 'y'] as const).map((axis) => (
           <div key={axis} className="rotate-row">
-            <span>Turn {axis.toUpperCase()}</span>
-            <button onClick={() => p.rotateSplit(axis, -15)}>−15°</button>
-            <button onClick={() => p.rotateSplit(axis, -5)}>−5°</button>
-            <button onClick={() => p.rotateSplit(axis, 5)}>+5°</button>
-            <button onClick={() => p.rotateSplit(axis, 15)}>+15°</button>
+            <span>Tilt {axis.toUpperCase()}</span>
+            <button onClick={() => tilt(axis, -15)}>−15°</button>
+            <button onClick={() => tilt(axis, -5)}>−5°</button>
+            <button onClick={() => tilt(axis, 5)}>+5°</button>
+            <button onClick={() => tilt(axis, 15)}>+15°</button>
           </div>
         ))}
         <div className="rotate-row">
-          <span>Plane</span>
+          <span>Height</span>
           <button onClick={() => p.setPartingHeight(h - 5)}>−5</button>
           <button onClick={() => p.setPartingHeight(h - 1)}>−1</button>
           <input
