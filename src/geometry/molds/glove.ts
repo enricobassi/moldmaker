@@ -262,7 +262,27 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
   const funnelH = 12, funnelOut = funnelR + 2;
   const sVentR = BOX.gloveVentDia / 2;
   const bossTop = ry1 - BOX.cupHeight - 2;
-  const ribT = 2, ribSpacing = 18, wallT = 2;
+  const ribT = 2, wallT = 2;
+  // Bolt positions along the flanges (M4), and the rib grid laid out through
+  // them: every bolt sits in a full-depth boss where a rib along X crosses a
+  // rib along Y, so the clamping load goes straight into the ribs and walls.
+  const boltD = BOX.glovePinDia, bossR = boltD / 2 + 3;
+  const boltPts: [number, number][] = [];
+  const ribXs: number[] = [], ribYs: number[] = [];
+  {
+    const p = params.flangeWidth / 2;
+    const xs = (a: number, z: number) => {
+      const n = Math.max(1, Math.ceil((z - a) / 40));
+      return Array.from({ length: n + 1 }, (_, i) => a + ((z - a) * i) / n);
+    };
+    const bx = xs(rx0 + p, rx1 - p), by = xs(ry0 + p, ry1 - p);
+    for (const x of bx) { boltPts.push([x, ry0 + p]); boltPts.push([x, ry1 - p]); }
+    for (const y of by.slice(1, -1)) { boltPts.push([rx0 + p, y]); boltPts.push([rx1 - p, y]); }
+    // Ribs through the bolts, plus one between two bolts when they are far apart.
+    const withMid = (v: number[]) => v.flatMap((a, i) => (i && a - v[i - 1] > 24 ? [(a + v[i - 1]) / 2, a] : [a]));
+    ribXs.push(...withMid(bx));
+    ribYs.push(...withMid(by));
+  }
   const gripSpacing = 20;
   const funnelXs: number[] = [];
 
@@ -355,15 +375,22 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
       }
     }
 
-    // Shell height field: dome, flange plate, perimeter wall and ribs to the back.
+    // Bosses where this shell gets a bolt hole (not at the pour cup, this
+    // side's funnel or in-plane vents).
+    const bossPts = boltPts.filter(([x, y]) =>
+      !(y > gy && Math.abs(x - gx) < cupR + boltD + 5) &&
+      !(best && y > ry1 - params.flangeWidth && Math.abs(x - best.x) < funnelOut + boltD + 2) &&
+      inPlaneVents.every((v) => !(y > v[1] && Math.abs(x - v[0]) < vr + boltD + 3)));
+    // Shell height field: dome, flange plate, perimeter wall, ribs and bolt bosses to the back.
     const SH = new Float32Array(N).fill(NONE);
     for (let k = 0; k < N; k++) {
       const x = grid.x0 + (k % grid.nx) * g, y = grid.y0 + Math.floor(k / grid.nx) * g;
       if (x < rx0 - 1e-6 || x > rx1 + 1e-6 || y < ry0 - 1e-6 || y > ry1 + 1e-6) continue;
       let v = Math.max(sd.S[k], F);
       const edge = Math.min(x - rx0, rx1 - x, y - ry0, ry1 - y) < wallT;
-      const rib = Math.abs(((x - rx0) % ribSpacing) - ribSpacing / 2) < ribT / 2 || Math.abs(((y - ry0) % ribSpacing) - ribSpacing / 2) < ribT / 2;
-      if (edge || rib) v = back;
+      const rib = ribXs.some((r) => Math.abs(x - r) < ribT / 2) || ribYs.some((r) => Math.abs(y - r) < ribT / 2);
+      const boss = bossPts.some(([bx, by]) => (x - bx) ** 2 + (y - by) ** 2 <= bossR * bossR);
+      if (edge || rib || boss) v = back;
       SH[k] = v;
     }
     const ri0 = Math.max(0, Math.floor((rx0 - grid.x0) / g)), ri1 = Math.min(grid.nx - 1, Math.ceil((rx1 - grid.x0) / g));
@@ -518,19 +545,7 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
   const flangeA = slab(outer.subtract(footA), -T / 2, -T / 2 + s); // shell A's flange reaches down here
   const raisedB = slab(outer, T / 2, T / 2 + s); // added to insert B
 
-  // Bolt holes (M4) through the flanges and inserts, along the edges.
-  const boltD = BOX.glovePinDia;
-  const boltPts: [number, number][] = [];
-  {
-    const p = params.flangeWidth / 2;
-    const xs = (a: number, z: number) => {
-      const n = Math.max(1, Math.ceil((z - a) / 40));
-      return Array.from({ length: n + 1 }, (_, i) => a + ((z - a) * i) / n);
-    };
-    for (const x of xs(rx0 + p, rx1 - p)) { boltPts.push([x, ry0 + p]); boltPts.push([x, ry1 - p]); }
-    const ys = xs(ry0 + p, ry1 - p);
-    for (const y of ys.slice(1, -1)) { boltPts.push([rx0 + p, y]); boltPts.push([rx1 - p, y]); }
-  }
+  // Bolt holes (M4) through the flanges and inserts (positions above).
   const bolts = boltPts.filter(([x, y]) => {
     if (y > gy && Math.abs(x - gx) < cupR + boltD + 5) return false;
     if (funnelXs.some((fx) => y > ry1 - params.flangeWidth && Math.abs(x - fx) < funnelOut + boltD + 2)) return false;
@@ -640,6 +655,8 @@ export function buildGloveMold(wasm: ManifoldToplevel, placedMaster: MeshData, p
       { name: 'Glove B', volume: gloveVolB },
     ],
     pins: bolts.length,
+    // Through both bosses and the inserts, plus washers and nut.
+    boltLength: Math.ceil((T + built[0].back + built[1].back + 8) / 5) * 5,
     shellVents: built.map((x) => x.ventCount),
     grips: built.map((x) => x.grips),
   };

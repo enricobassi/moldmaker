@@ -73,6 +73,12 @@ describe('glove + shell mold', () => {
   it('shells have a flat back and stand on the table', () => {
     const r = results.get('sphere')!;
     for (const id of ['shellA', 'shellB', 'insertA', 'insertB']) expect(part(r, id).boundingBox().min[2], id).toBeCloseTo(0, 3);
+    // Every bolt hole runs through a solid boss right to the back of the shell.
+    const shell = part(r, 'shellA');
+    const sec = shell.rotate([-90, 0, 0]).slice(-(shell.boundingBox().min[1] + 1));
+    const area = (poly: [number, number][]) => poly.reduce((acc, p, i) => { const q = poly[(i + 1) % poly.length]; return acc + p[0] * q[1] - q[0] * p[1]; }, 0) / 2;
+    const boltHoles = (sec.toPolygons() as [number, number][][]).map(area).filter((x) => x < -10 && x > -20);
+    expect(boltHoles.length).toBeGreaterThanOrEqual(r.report.pins!);
   });
 
   it('the step: a plateau round the model, one wall, then one shifted plane to the edge', () => {

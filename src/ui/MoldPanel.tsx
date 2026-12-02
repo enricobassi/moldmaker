@@ -204,7 +204,7 @@ export function MoldSummary() {
               {r.style === 'glove' ? (
                 <>
                   <tr><td>Glove A / B</td><td>{r.pours!.map((x) => (x.volume / 1000).toFixed(0)).join(' / ')} ml, poured at once</td></tr>
-                  <tr><td>Shell size</td><td>{r.innerSize[0].toFixed(0)} × {r.innerSize[1].toFixed(0)} mm · {r.pins} M4 bolts</td></tr>
+                  <tr><td>Shell size</td><td>{r.innerSize[0].toFixed(0)} × {r.innerSize[1].toFixed(0)} mm · {r.pins} M4 bolts{r.boltLength ? ` × ${r.boltLength} mm` : ''}</td></tr>
                   {r.grips && <tr><td>Grip rails</td><td>A {r.grips[0]} · B {r.grips[1]}</td></tr>}
                   <tr><td>Parting line</td><td>{r.partingHeight!.toFixed(1)} mm up · step {r.step!.depth} mm</td></tr>
                   <tr><td>Silicone vents</td><td>A {r.shellVents![0]} · B {r.shellVents![1]} (plus the funnels)</td></tr>
